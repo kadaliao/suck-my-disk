@@ -8,7 +8,7 @@ SuckMyDisk 的所有重要变化都记在这里。格式参照 [Keep a Changelog
 
 ### 修复
 
-- **bun 缓存**清理会失败，报 `exit 1: error: No package.json was found for directory "/"`。bun 的 `pm cache rm` 只能在项目目录里运行，而从访达打开的 App 工作目录是 `/`。现在这条命令会在 App 自己的一个小项目里运行，而且只在 `bun pm cache` 指出的目录和列出的目录一致时才运行；如果 `$BUN_INSTALL`、`$XDG_CACHE_HOME` 或 bunfig 的 `cache` 把缓存指到了别处，这一项只给出手动清理指引。bun 没装时仍然直接删这个文件夹。缓存 7 天内改过、或有程序正在用它时不再预选；可腾出的空间也扣掉了和项目硬链接共享的部分。
+- **bun 缓存**清理会失败，报 `exit 1: error: No package.json was found for directory "/"`。bun 的 `pm cache rm` 只能在项目目录里运行，而从访达打开的 App 工作目录是 `/`。现在这条命令会在 App 自己的一个小项目里运行，但只在 `bun pm cache` 指出的目录和列出的目录一致时才运行；执行器会在真正清理前用同一个项目、同一份环境再问一次 bun，答案变了就跳过。缓存被 `$BUN_INSTALL`、`$XDG_CACHE_HOME` 或 bunfig 的 `cache` 指到别处时，这一项只给手动指引，而且指引项永不预选。bun 没装时仍然直接删这个文件夹。只有整个缓存（不是只看文件夹自身的时间，而是每个文件）7 天没变、且没有程序在用时才预选；查不到进程列表时保持不勾并说明原因。可腾出的空间是保守下界：与缓存外硬链接共享的部分可能腾不出来。
 
 ## [0.10.0] - 2026-11-23
 

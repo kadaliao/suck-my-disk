@@ -36,6 +36,9 @@ public final class Executor {
     let elevate: ((String) -> String?)?
     /// Where the person's launchd agents are kept: theirs, and the ones for every user.
     let agentFolders: [String]
+    /// Environment for `.command` actions and for asking a tool where its cache is now.
+    /// Empty inherits the app's own, which is what it identified with.
+    let commandEnv: [String: String]
     /// Apps of the current item that only the helper can move: something of theirs runs as root.
     private var rootOnly: Set<String> = []
     /// Things worth keeping in the journal about the current item, whatever its outcome.
@@ -54,8 +57,10 @@ public final class Executor {
                 isCancelled: @escaping () -> Bool = { false },
                 elevate: ((String) -> String?)? = nil,
                 confirmForceQuit: ConfirmForceQuit? = nil,
-                agentFolders: [String] = [NSHomeDirectory() + "/Library/LaunchAgents", "/Library/LaunchAgents"]) {
+                agentFolders: [String] = [NSHomeDirectory() + "/Library/LaunchAgents", "/Library/LaunchAgents"],
+                commandEnv: [String: String] = [:]) {
         self.store = store
+        self.commandEnv = commandEnv
         self.agentFolders = agentFolders
         self.log = log
         self.note = note
@@ -237,6 +242,20 @@ public final class Executor {
                                                   "\(p.summary) (PID \(p.pid)) is still running; \(argv[0]) can't clean its cache until it exits"))
             }
         }
+        // A command that clears a folder the tool locates: ask the tool again now, and run the
+        // same guards on the folder it names, not only on the one the plan was built from.
+        if let target = item.target {
+            if let why = target.mismatch(env: commandEnv) {
+                return finish(item, .skipped, 0, why, before: 0, after: 0)
+            }
+            if let why = check(target.path) {
+                return finish(item, .skipped, 0, "\(Fmt.home(target.path)): \(why)", before: 0, after: 0)
+            }
+            if let p = Guards.program(using: target.path, in: programs) {
+                throw InUse(program: p, reason: L("\(Fmt.home(target.path)): \(p.summary)（PID \(p.pid)）正在用",
+                                                  "\(Fmt.home(target.path)): in use by \(p.summary) (PID \(p.pid))"))
+            }
+        }
         if let app = stopping {
             let name = ((app as NSString).lastPathComponent as NSString).deletingPathExtension
             let line = L("正在停掉 \(name) 的后台程序", "Stopping \(name)'s background programs")
@@ -350,7 +369,8 @@ public final class Executor {
         case .command(let argv, let cwd):
             log("  $ " + argv.joined(separator: " "))
             // If a uv starts after the check above, give up on its lock in 30 s rather than 5 minutes.
-            let env = Self.lockingTools.contains((argv[0] as NSString).lastPathComponent) ? ["UV_LOCK_TIMEOUT": "30"] : [:]
+            var env = commandEnv
+            if Self.lockingTools.contains((argv[0] as NSString).lastPathComponent) { env["UV_LOCK_TIMEOUT"] = "30" }
             let r = Shell.run(argv, cwd: cwd, timeout: 3600, stream: true, env: env, isCancelled: isCancelled)
             if !r.ok, isCancelled() { return halt() }
             return r.ok ? nil : "exit \(r.status): \(r.stderr.suffix(400).trimmingCharacters(in: .whitespacesAndNewlines))"

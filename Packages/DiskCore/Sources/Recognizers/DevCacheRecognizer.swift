@@ -67,15 +67,25 @@ public enum DevCacheRecognizer {
     /// "/", where there is none (`-g` and `--cwd` only move the search to
     /// `~/.bun/install/global`). It lives in the app's own folder, so nothing of the
     /// person's decides which cache the command clears.
+    ///
+    /// Its manifest must be readable before bun is asked anything: a directory alone is not
+    /// a project, and bun would fail on it the same way it fails in "/".
     static func bunProject() -> String? {
         let dir = AppPaths.supportDir.appendingPathComponent("bun", isDirectory: true)
         let manifest = dir.appendingPathComponent("package.json")
-        try? AppPaths.ensure()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: manifest.path) {
-            try? #"{"private":true}"#.write(to: manifest, atomically: true, encoding: .utf8)
+        let fm = FileManager.default
+        do {
+            try AppPaths.ensure()
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            if !fm.fileExists(atPath: manifest.path) {
+                try Data(#"{"private":true}"#.utf8).write(to: manifest, options: .atomic)
+            }
+        } catch {
+            return nil
         }
-        return FileManager.default.fileExists(atPath: dir.path) ? dir.path : nil
+        guard let text = try? String(contentsOf: manifest, encoding: .utf8),
+              (try? JSONSerialization.jsonObject(with: Data(text.utf8))) != nil else { return nil }
+        return dir.path
     }
 
     /// Where bun says its cache is, asked from our project. `bun pm cache rm` clears this
@@ -92,8 +102,22 @@ public enum DevCacheRecognizer {
         URL(fileURLWithPath: a).resolvingSymlinksInPath().path == URL(fileURLWithPath: b).resolvingSymlinksInPath().path
     }
 
+    /// Newest change anywhere in the cache: a deep file rewritten this morning leaves the
+    /// cache root's own timestamp days old, so the root alone says nothing.
+    static func bunCacheChanged(_ node: NodeID, in tree: ScanTree) -> Date? {
+        let newest = tree.newest(node)
+        let root = Guards.lastChange(tree.path(node))
+        switch (newest, root) {
+        case (nil, nil): return nil
+        case (let n?, nil): return n
+        case (nil, let r?): return r
+        case (let n?, let r?): return max(n, r)
+        }
+    }
+
     static func bun(_ ctx: RecognizeContext, installed: Bool? = nil, project: String? = nil,
-                    cacheDir: (String) -> String? = { DevCacheRecognizer.bunCacheDir(project: $0) }) -> Thing? {
+                    cacheDir: (String) -> String? = { DevCacheRecognizer.bunCacheDir(project: $0) },
+                    running: (() -> [Guards.Program]?)? = nil) -> Thing? {
         let path = ctx.home + "/.bun/install/cache"
         guard !ctx.isOffLimits(path) else { return nil }
         guard let node = ctx.tree.find(path) else { return nil }
@@ -101,8 +125,14 @@ public enum DevCacheRecognizer {
         guard bytes >= 50_000_000 else { return nil }
         let hasBun = installed ?? (Shell.which("bun") != nil)
         let restore = L("下次 bun install 时会重新下载", "downloaded again on the next bun install")
+        let title = L("bun 缓存", "bun cache")
         let projectDir = hasBun ? (project ?? bunProject()) : nil
-        let resolved = projectDir.flatMap(cacheDir)
+        // A project without a readable manifest is not one: bun would fail on it exactly as
+        // it fails in "/", so treat it as unknown and guide instead.
+        let usableProject = projectDir.flatMap { dir in
+            FileManager.default.isReadableFile(atPath: dir + "/package.json") ? dir : nil
+        }
+        let resolved = usableProject.flatMap(cacheDir)
         var warnings: [String] = []
         var item: ReclaimItem
         if !hasBun {
@@ -114,16 +144,18 @@ public enum DevCacheRecognizer {
                                preselected: false)
         } else if let projectDir, let resolved, samePath(resolved, path) {
             // Run from a project of ours, so bun never looks at one of the person's; and
-            // only when bun resolves the same folder this item lists.
+            // only when bun resolves the same folder this item lists. The executor asks
+            // again right before running it, in case the answer moved since.
             item = ReclaimItem(id: "cache:bun", label: L("bun 下载缓存", "bun download cache"), path: path,
                                bytes: bytes, tier: .regenerable,
                                action: .command(argv: ["bun", "pm", "cache", "rm"], cwd: projectDir), restore: restore,
                                reason: L("bun 下载缓存，需要时会重新下载", "bun download cache, re-downloaded on demand"),
-                               preselected: false)
+                               preselected: false, target: .bunCache(project: projectDir, path: path))
         } else {
             // bun's cache resolves somewhere else: the command would clear that folder, not
-            // the one listed, so only say how to do it by hand.
-            let where_ = resolved.map(Fmt.home) ?? L("别的位置", "somewhere else")
+            // the one listed, so only say how to do it by hand. Never ticked: it does nothing.
+            let where_ = resolved.map(Fmt.home)
+                ?? L("别的位置（没查到）", "somewhere else (couldn't ask)")
             item = ReclaimItem(id: "cache:bun", label: L("bun 下载缓存", "bun download cache"), path: path,
                                bytes: bytes, tier: .guide, action: .none,
                                reason: L("bun 说缓存现在在 \(where_)，不是这里，App 不去猜。确认后在一个项目目录里运行 `bun pm cache rm`",
@@ -132,25 +164,36 @@ public enum DevCacheRecognizer {
                                preselected: false)
         }
         // Hard links to projects (bun links cached files into node_modules) free data only
-        // when those go too: count what is not shared as the estimate.
+        // when those go too: count what is not shared as the estimate. The scan cannot say
+        // who holds the other side, so say it is a lower bound rather than a promise.
         let own = ctx.tree.node(node).pointee.t_alloc
         if own < bytes {
             item.estimate = own
             item.estimateIsLowerBound = true
-            warnings.append(L("其中 \(Fmt.bytes(bytes - own)) 与项目里的文件共享（硬链接或克隆），单清缓存腾不出来",
-                              "\(Fmt.bytes(bytes - own)) is shared with files in projects (hard links or clones) and stays until those go too"))
+            warnings.append(L("这是保守下界：其中 \(Fmt.bytes(bytes - own)) 与缓存外的文件共享（硬链接或克隆），扫描时看不出另一头是谁，单清缓存可能腾不出这部分",
+                              "a conservative lower bound: \(Fmt.bytes(bytes - own)) is shared with files outside the cache (hard links or clones), and the scan can't tell who holds the other side, so deleting the cache alone may not free it"))
         }
-        // Fresh or busy caches are what people are still using; the executor skips a
-        // running user, but the item must not be in the default plan either.
-        if let changed = Guards.recentChange(path, now: ctx.now) {
+        // Fresh or busy caches are what people are still using; the executor skips a running
+        // user, but the item must not be in the default plan either. A guiding item is never
+        // ticked, and neither is one whose running processes can't be listed.
+        let changed = bunCacheChanged(node, in: ctx.tree)
+        let recent = changed.map { ctx.now.timeIntervalSince($0) < Guards.quietPeriod } ?? false
+        let programs = running?() ?? (running == nil ? Guards.runningPrograms() : nil)
+        if item.tier == .guide {
+            // Nothing to run: no default plan would do anything with it.
+        } else if recent, let changed {
             warnings.append(Guards.recentNote(changed: changed))
-        } else if let programs = Guards.runningPrograms(), let p = Guards.program(using: path, in: programs) {
-            warnings.append(L("\(p.summary)（PID \(p.pid)）正在用", "in use by \(p.summary) (PID \(p.pid))"))
+        } else if let programs {
+            if let p = Guards.program(using: path, in: programs) {
+                warnings.append(L("\(p.summary)（PID \(p.pid)）正在用", "in use by \(p.summary) (PID \(p.pid))"))
+            } else {
+                item.preselected = true
+            }
         } else {
-            item.preselected = true
+            warnings.append(L("没法确认有没有程序在用，先不勾", "can't tell whether a program is using it, so it stays unticked"))
         }
         item.warnings = warnings
-        return Thing(id: "cache:bun", kind: .devCache, title: "bun cache", path: path, bytes: bytes, items: [item])
+        return Thing(id: "cache:bun", kind: .devCache, title: title, path: path, bytes: bytes, items: [item])
     }
 
     // MARK: uv

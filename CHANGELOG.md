@@ -10,7 +10,7 @@ All notable changes to SuckMyDisk. The format follows
 
 ### Fixed
 
-- **bun cache** could fail with `exit 1: error: No package.json was found for directory "/"`. bun's `pm cache rm` only runs inside a project, and an app opened from Finder works in `/`. It now runs that command from a small project of the app's own, and only when `bun pm cache` names the same folder the item lists; when `$BUN_INSTALL`, `$XDG_CACHE_HOME` or a bunfig `cache` points the cache elsewhere, the item only says how to clear it by hand. With bun not installed the folder is deleted, as before. The item is no longer preselected while the cache changed in the last 7 days or a program is using it, and the estimate leaves out bytes shared with projects through hard links.
+- **bun cache** could fail with `exit 1: error: No package.json was found for directory "/"`. bun's `pm cache rm` only runs inside a project, and an app opened from Finder works in `/`. The item now runs that command from a small project of the app's own, but only when `bun pm cache` names the same folder it lists, and the executor asks bun again right before running it — same project, same environment — skipping when the answer moved. When the cache lives elsewhere (`$BUN_INSTALL`, `$XDG_CACHE_HOME`, a bunfig `cache`) the item only guides, and guiding items are never ticked. With bun not installed the folder is deleted. An item is preselected only when the whole cache — every file, not just the folder's own timestamp — has been quiet for seven days and nothing is using it; when running programs can't be listed it stays unticked and says why. The estimate is a conservative lower bound: shared hard-link data may not come back.
 
 ## [0.10.0] - 2026-11-23
 
