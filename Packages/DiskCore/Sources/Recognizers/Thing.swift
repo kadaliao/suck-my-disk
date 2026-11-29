@@ -56,42 +56,61 @@ public enum Tier: Int, Codable, Sendable, Comparable {
 /// What a `.command` will clear, when another tool decides where that is. The executor
 /// asks the tool again right before running it, so a list that went stale cannot clear
 /// a folder the person never saw; a cache the tool has since moved to is left alone.
+///
+/// `real` is the canonical path (symlinks resolved) that was verified when the plan was
+/// made. Comparing it with the canonical path now catches a parent folder that was turned
+/// into a symlink after the preview, which comparing the two spellings alone would miss.
 public enum CommandTarget: Codable, Sendable, Equatable {
-    /// `bun pm cache` from `project` must still name `path`.
-    case bunCache(project: String, path: String)
+    /// `bun pm cache` from `project` must still name `path`, whose real path was `real`.
+    case bunCache(project: String, path: String, real: String?)
 
     /// The folder the command would clear now, asked the same way the recognizer asked.
     public func current(env: [String: String] = [:]) -> String? {
         switch self {
-        case .bunCache(let project, _): return DevCacheRecognizer.bunCacheDir(project: project, env: env)
+        case .bunCache(let project, _, _): return DevCacheRecognizer.bunCacheDir(project: project, env: env)
         }
     }
 
-    /// Why the command must not run now, or nil when it still clears `path`.
+    /// The canonical path of a path now, for the plan to be compared against.
+    public static func canonical(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    }
+
+    /// The folder the command must still clear before it runs.
+    public var path: String {
+        switch self {
+        case .bunCache(_, let path, _): return path
+        }
+    }
+
+    /// Why the command must not run now, or nil when it still clears the planned folder.
     public func mismatch(env: [String: String] = [:]) -> String? {
         switch self {
-        case .bunCache(let project, let path):
+        case .bunCache(let project, let path, let real):
             let manifest = project + "/package.json"
             guard FileManager.default.fileExists(atPath: manifest) else {
                 return L("准备用的项目 \(Fmt.home(project)) 不见了，没有清理",
                          "the project it would run in (\(Fmt.home(project))) is gone; nothing was removed")
             }
+            guard let planned = real else {
+                return L("这份列表记不得当初确认的目标，重新扫描后再清理",
+                         "this list doesn't record the folder it verified; scan again before cleaning")
+            }
             guard let now = current(env: env) else {
                 return L("没法确认 bun 现在会清哪个目录，没有清理",
                          "can't tell which folder bun would clear now; nothing was removed")
             }
-            guard DevCacheRecognizer.samePath(now, path) else {
+            let nowReal = Self.canonical(now)
+            guard nowReal == planned else {
                 return L("bun 现在清的是 \(Fmt.home(now))，不是 \(Fmt.home(path))，没有清理",
                          "bun now clears \(Fmt.home(now)), not \(Fmt.home(path)); nothing was removed")
             }
+            // The listed folder itself may have been moved or turned into a symlink since.
+            guard Self.canonical(path) == planned else {
+                return L("列出的目录 \(Fmt.home(path)) 已经被改到别处（符号链接或移动过），没有清理",
+                         "the listed folder (\(Fmt.home(path))) has been moved or turned into a symlink; nothing was removed")
+            }
             return nil
-        }
-    }
-
-    /// The folder this command must still clear before it runs.
-    public var path: String {
-        switch self {
-        case .bunCache(_, let path): return path
         }
     }
 }

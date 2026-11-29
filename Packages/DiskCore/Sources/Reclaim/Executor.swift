@@ -91,6 +91,16 @@ public final class Executor {
         }
     }
 
+    /// bun's cache cleanup command. It only runs with a `target` that records the folder
+    /// verified at planning time, because bun decides that folder from the environment.
+    static func bunCleanup(_ a: ReclaimAction) -> Bool {
+        commands(a).contains { argv in
+            guard let first = argv.first else { return false }
+            return (first as NSString).lastPathComponent == "bun"
+                && Array(argv.dropFirst().prefix(3)) == ["pm", "cache", "rm"]
+        }
+    }
+
     /// Tools whose cache commands wait for every running copy to exit:
     /// `uv cache prune` sits on the cache lock for up to 5 minutes, then fails.
     static let lockingTools: Set<String> = ["uv", "uvx"]
@@ -194,6 +204,14 @@ public final class Executor {
             if let why = check(database: db) {
                 return finish(item, .skipped, 0, "\(Fmt.home(db)): \(why)", before: 0, after: 0)
             }
+        }
+        // Plans saved before `target` existed still carry bun's cleanup command with no
+        // record of the folder it verified: run a fresh scan instead of guessing.
+        if item.target == nil, Self.bunCleanup(item.action) {
+            return finish(item, .skipped, 0,
+                          L("这份列表是旧版本生成的，没法再确认 bun 会清哪个目录，重新扫描后再清理",
+                            "this list predates the check for where bun clears; scan again before cleaning"),
+                          before: 0, after: 0)
         }
         guard var programs = acts ? Guards.runningPrograms() : [] else {
             return finish(item, .skipped, 0, L("没法确认有没有程序在用", "Can't tell whether a program is using it"), before: 0, after: 0)

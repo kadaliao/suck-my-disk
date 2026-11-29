@@ -102,17 +102,12 @@ public enum DevCacheRecognizer {
         URL(fileURLWithPath: a).resolvingSymlinksInPath().path == URL(fileURLWithPath: b).resolvingSymlinksInPath().path
     }
 
-    /// Newest change anywhere in the cache: a deep file rewritten this morning leaves the
-    /// cache root's own timestamp days old, so the root alone says nothing.
+    /// Newest change anywhere in the cache, from the index. A deep file rewritten this
+    /// morning leaves the cache root's own mtime days old, so the root alone says nothing.
+    /// Only mtime is used: ctime changes whenever an attribute is touched (even by ageing a
+    /// fixture), so it cannot say whether somebody was working in the cache.
     static func bunCacheChanged(_ node: NodeID, in tree: ScanTree) -> Date? {
-        let newest = tree.newest(node)
-        let root = Guards.lastChange(tree.path(node))
-        switch (newest, root) {
-        case (nil, nil): return nil
-        case (let n?, nil): return n
-        case (nil, let r?): return r
-        case (let n?, let r?): return max(n, r)
-        }
+        tree.newest(node)
     }
 
     static func bun(_ ctx: RecognizeContext, installed: Bool? = nil, project: String? = nil,
@@ -150,7 +145,9 @@ public enum DevCacheRecognizer {
                                bytes: bytes, tier: .regenerable,
                                action: .command(argv: ["bun", "pm", "cache", "rm"], cwd: projectDir), restore: restore,
                                reason: L("bun 下载缓存，需要时会重新下载", "bun download cache, re-downloaded on demand"),
-                               preselected: false, target: .bunCache(project: projectDir, path: path))
+                               preselected: false,
+                               target: .bunCache(project: projectDir, path: path,
+                                                 real: CommandTarget.canonical(resolved)))
         } else {
             // bun's cache resolves somewhere else: the command would clear that folder, not
             // the one listed, so only say how to do it by hand. Never ticked: it does nothing.
@@ -170,22 +167,25 @@ public enum DevCacheRecognizer {
         if own < bytes {
             item.estimate = own
             item.estimateIsLowerBound = true
-            warnings.append(L("这是保守下界：其中 \(Fmt.bytes(bytes - own)) 与缓存外的文件共享（硬链接或克隆），扫描时看不出另一头是谁，单清缓存可能腾不出这部分",
-                              "a conservative lower bound: \(Fmt.bytes(bytes - own)) is shared with files outside the cache (hard links or clones), and the scan can't tell who holds the other side, so deleting the cache alone may not free it"))
+            warnings.append(L("这是保守下界：其中 \(Fmt.bytes(bytes - own)) 与别处共享（硬链接或克隆），扫描看不出另一份引用在哪、会不会一起删，这部分能否腾出不确认",
+                              "a conservative lower bound: \(Fmt.bytes(bytes - own)) is shared with something else (hard links or clones); the scan can't tell where the other reference is or whether it goes too, so this part may not come back"))
         }
         // Fresh or busy caches are what people are still using; the executor skips a running
         // user, but the item must not be in the default plan either. A guiding item is never
         // ticked, and neither is one whose running processes can't be listed.
         let changed = bunCacheChanged(node, in: ctx.tree)
-        let recent = changed.map { ctx.now.timeIntervalSince($0) < Guards.quietPeriod } ?? false
+        // Tick only on evidence: a known change time, older than the quiet period, somewhere
+        // in the cache, and no program using it. Anything unknown stays unticked.
         let programs = running?() ?? (running == nil ? Guards.runningPrograms() : nil)
         if item.tier == .guide {
             // Nothing to run: no default plan would do anything with it.
-        } else if recent, let changed {
+        } else if let changed, ctx.now.timeIntervalSince(changed) < Guards.quietPeriod {
             warnings.append(Guards.recentNote(changed: changed))
         } else if let programs {
             if let p = Guards.program(using: path, in: programs) {
                 warnings.append(L("\(p.summary)（PID \(p.pid)）正在用", "in use by \(p.summary) (PID \(p.pid))"))
+            } else if changed == nil {
+                warnings.append(L("没有修改时间的证据，先不勾", "no evidence of when it last changed, so it stays unticked"))
             } else {
                 item.preselected = true
             }

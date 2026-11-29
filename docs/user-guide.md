@@ -231,9 +231,12 @@ When the tool is not installed, its folder is deleted instead. bun's `pm cache
 rm` only runs inside a project, so the app keeps one of its own and asks `bun
 pm cache` first: the command runs only when it clears the folder the item
 lists, and the executor asks bun again right before it runs, with the same
-project and environment. With `$BUN_INSTALL`, `$XDG_CACHE_HOME` or a bunfig
-`cache` pointing elsewhere, the item only says how to clear it by hand and is
-never ticked. Caches under 50 MB are not listed.
+project and environment. It also remembers the canonical folder it verified,
+so a parent turned into a symlink makes it skip. A report saved by an older
+version (no verified folder recorded) is skipped too: scan again. With
+`$BUN_INSTALL`, `$XDG_CACHE_HOME` or a bunfig `cache` pointing elsewhere, the
+item only says how to clear it by hand and is never ticked. Caches under 50 MB
+are not listed.
 
 **Why uv has three options.** uv installs packages into each `.venv` as APFS
 clones of its cache. Clones share data blocks, so clearing the cache alone
