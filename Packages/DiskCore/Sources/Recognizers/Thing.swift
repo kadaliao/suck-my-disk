@@ -61,17 +61,20 @@ public enum Tier: Int, Codable, Sendable, Comparable {
 /// `real` is the canonical path (symlinks resolved) that was verified when the plan was
 /// made. Comparing it with the canonical path now catches a parent folder that was turned
 /// into a symlink after the preview, which comparing the two spellings alone would miss.
+/// `folder` is that directory's device and inode: a different folder put at the same path
+/// after the preview has the same spelling and real path, but not the same identity.
 public enum CommandTarget: Codable, Sendable, Equatable {
     /// `bun pm cache` from `project` must still name `path`, whose real path was `real`.
-    case bunCache(project: String, path: String, real: String?)
-    /// No bun to run: the folder itself is deleted. It must still be that directory.
-    case bunCacheDelete(path: String, real: String?)
+    case bunCache(project: String, path: String, real: String?, folder: FolderID? = nil)
+    /// No bun to run: the folder itself is deleted. It must still be that directory, and
+    /// bun must still be missing.
+    case bunCacheDelete(path: String, real: String?, folder: FolderID? = nil)
 
     /// The folder the command would clear now, asked the same way the recognizer asked.
     public func current(env: [String: String] = [:],
                         resolver: ((String, [String: String]) -> String?)? = nil) -> String? {
         switch self {
-        case .bunCache(let project, _, _):
+        case .bunCache(let project, _, _, _):
             return (resolver ?? { p, e in DevCacheRecognizer.bunCacheDir(project: p, env: e) })(project, env)
         case .bunCacheDelete:
             return nil
@@ -92,16 +95,19 @@ public enum CommandTarget: Codable, Sendable, Equatable {
     /// The folder the action must still clear before it runs.
     public var path: String {
         switch self {
-        case .bunCache(_, let path, _): return path
-        case .bunCacheDelete(let path, _): return path
+        case .bunCache(_, let path, _, _): return path
+        case .bunCacheDelete(let path, _, _): return path
         }
     }
 
     /// Why the action must not run now, or nil when it still clears the planned folder.
+    /// `installed` says whether a tool can be run now; it decides whether the no-bun delete
+    /// is still the right action.
     public func mismatch(env: [String: String] = [:],
-                         resolver: ((String, [String: String]) -> String?)? = nil) -> String? {
+                         resolver: ((String, [String: String]) -> String?)? = nil,
+                         installed: ((String) -> Bool)? = nil) -> String? {
         switch self {
-        case .bunCache(let project, let path, let real):
+        case .bunCache(let project, let path, let real, let folder):
             let manifest = project + "/package.json"
             guard FileManager.default.fileExists(atPath: manifest) else {
                 return L("准备用的项目 \(Fmt.home(project)) 不见了，没有清理",
@@ -129,11 +135,19 @@ public enum CommandTarget: Codable, Sendable, Equatable {
                 return L("列出的目录 \(Fmt.home(path)) 已经被改到别处（符号链接或移动过），没有清理",
                          "the listed folder (\(Fmt.home(path))) has been moved or turned into a symlink; nothing was removed")
             }
+            if let why = Self.replaced(path, folder, done: L("没有清理", "nothing was removed")) { return why }
             return nil
-        case .bunCacheDelete(let path, let real):
+        case .bunCacheDelete(let path, let real, let folder):
             guard let planned = real else {
                 return L("这份列表记不得当初确认的目标，重新扫描后再清理",
                          "this list doesn't record the folder it verified; scan again before cleaning")
+            }
+            // The plan deletes the folder only because bun was missing. If bun can run now
+            // (installed since, or this run sees another PATH), its own command is the right
+            // way, and that needs a fresh scan to verify where it clears.
+            if (installed ?? { Shell.which($0) != nil })("bun") {
+                return L("bun 现在可以用了，应该用它自己的命令清理，重新扫描后再清理",
+                         "bun is available now, so its own command should clear the cache; scan again before cleaning")
             }
             // Refuse anything that is no longer that directory: a symlink, a plain file, or
             // a folder reached through a parent that was redirected since the preview.
@@ -150,8 +164,42 @@ public enum CommandTarget: Codable, Sendable, Equatable {
                 return L("列出的目录 \(Fmt.home(path)) 已经被改到别处（符号链接或移动过），没有删除",
                          "the listed folder (\(Fmt.home(path))) has been moved or turned into a symlink; nothing was deleted")
             }
+            if let why = Self.replaced(path, folder, done: L("没有删除", "nothing was deleted")) { return why }
             return nil
         }
+    }
+
+    /// Why `path` is no longer the directory the plan verified, or nil when it still is.
+    /// A plan without that identity predates the check and asks for a fresh scan.
+    static func replaced(_ path: String, _ folder: FolderID?, done: String) -> String? {
+        guard let folder else {
+            return L("这份列表记不得当初确认的目录，重新扫描后再清理",
+                     "this list doesn't record which folder it verified; scan again before cleaning")
+        }
+        guard FolderID.of(path) == folder else {
+            return L("\(Fmt.home(path)) 已经换成了另一个目录，\(done)",
+                     "\(Fmt.home(path)) has been replaced by another folder; \(done)")
+        }
+        return nil
+    }
+}
+
+/// A directory's identity on disk: the device it is on and its inode. Two folders at the
+/// same path at different times have different identities.
+public struct FolderID: Codable, Sendable, Equatable {
+    public let device: UInt64
+    public let inode: UInt64
+
+    public init(device: UInt64, inode: UInt64) {
+        self.device = device
+        self.inode = inode
+    }
+
+    /// The identity of the directory at `path` (symlinks followed), or nil when it is not one.
+    public static func of(_ path: String) -> FolderID? {
+        var st = stat()
+        guard stat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { return nil }
+        return FolderID(device: UInt64(UInt32(bitPattern: st.st_dev)), inode: UInt64(st.st_ino))
     }
 }
 

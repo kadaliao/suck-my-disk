@@ -42,6 +42,9 @@ public final class Executor {
     /// Asks a tool where it would clean from a project. Tests inject a fixture tool so a
     /// broken guard cannot reach the host's cache.
     let commandResolver: (String, [String: String]) -> String?
+    /// Whether a tool can be run now. A plan that deletes a cache because its tool was
+    /// missing must not run once the tool is there. Tests inject the answer.
+    let toolInstalled: (String) -> Bool
     /// Runs a `.command`. Tests inject a recorder and assert it is never called.
     let commandRunner: ([String], String?, [String: String], @escaping () -> Bool) -> ShellResult
     /// Apps of the current item that only the helper can move: something of theirs runs as root.
@@ -65,8 +68,10 @@ public final class Executor {
                 agentFolders: [String] = [NSHomeDirectory() + "/Library/LaunchAgents", "/Library/LaunchAgents"],
                 commandEnv: [String: String] = [:],
                 commandResolver: ((String, [String: String]) -> String?)? = nil,
-                commandRunner: (([String], String?, [String: String], @escaping () -> Bool) -> ShellResult)? = nil) {
+                commandRunner: (([String], String?, [String: String], @escaping () -> Bool) -> ShellResult)? = nil,
+                toolInstalled: ((String) -> Bool)? = nil) {
         self.store = store
+        self.toolInstalled = toolInstalled ?? { Shell.which($0) != nil }
         self.commandEnv = commandEnv
         self.commandResolver = commandResolver ?? { project, env in
             DevCacheRecognizer.bunCacheDir(project: project, env: env)
@@ -276,7 +281,7 @@ public final class Executor {
         // A command that clears a folder the tool locates: ask the tool again now, and run the
         // same guards on the folder it names, not only on the one the plan was built from.
         if let target = item.target {
-            if let why = target.mismatch(env: commandEnv, resolver: commandResolver) {
+            if let why = target.mismatch(env: commandEnv, resolver: commandResolver, installed: toolInstalled) {
                 return finish(item, .skipped, 0, why, before: 0, after: 0)
             }
             if let why = check(target.path) {

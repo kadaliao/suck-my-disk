@@ -137,7 +137,8 @@ public enum DevCacheRecognizer {
                                reason: L("bun 没装，缓存是下载过的包，需要时会重新下载",
                                          "bun is not installed; the folders hold downloaded packages, fetched again when needed"),
                                preselected: false,
-                               target: .bunCacheDelete(path: path, real: CommandTarget.canonical(path)))
+                               target: .bunCacheDelete(path: path, real: CommandTarget.canonical(path),
+                                                       folder: FolderID.of(path)))
         } else if let projectDir, let resolved, samePath(resolved, path) {
             // Run from a project of ours, so bun never looks at one of the person's; and
             // only when bun resolves the same folder this item lists. The executor asks
@@ -148,7 +149,8 @@ public enum DevCacheRecognizer {
                                reason: L("bun 下载缓存，需要时会重新下载", "bun download cache, re-downloaded on demand"),
                                preselected: false,
                                target: .bunCache(project: projectDir, path: path,
-                                                 real: CommandTarget.canonical(resolved)))
+                                                 real: CommandTarget.canonical(resolved),
+                                                 folder: FolderID.of(path)))
         } else {
             // bun's cache resolves somewhere else: the command would clear that folder, not
             // the one listed, so only say how to do it by hand. Never ticked: it does nothing.
