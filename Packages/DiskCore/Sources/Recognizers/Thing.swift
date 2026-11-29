@@ -53,9 +53,10 @@ public enum Tier: Int, Codable, Sendable, Comparable {
     }
 }
 
-/// What a `.command` will clear, when another tool decides where that is. The executor
-/// asks the tool again right before running it, so a list that went stale cannot clear
-/// a folder the person never saw; a cache the tool has since moved to is left alone.
+/// What a `.command` (or a plain delete) will clear, when another tool decides where that
+/// is. The executor asks the tool again right before running it, so a list that went stale
+/// cannot clear a folder the person never saw; a cache the tool has since moved to is left
+/// alone.
 ///
 /// `real` is the canonical path (symlinks resolved) that was verified when the plan was
 /// made. Comparing it with the canonical path now catches a parent folder that was turned
@@ -63,11 +64,17 @@ public enum Tier: Int, Codable, Sendable, Comparable {
 public enum CommandTarget: Codable, Sendable, Equatable {
     /// `bun pm cache` from `project` must still name `path`, whose real path was `real`.
     case bunCache(project: String, path: String, real: String?)
+    /// No bun to run: the folder itself is deleted. It must still be that directory.
+    case bunCacheDelete(path: String, real: String?)
 
     /// The folder the command would clear now, asked the same way the recognizer asked.
-    public func current(env: [String: String] = [:]) -> String? {
+    public func current(env: [String: String] = [:],
+                        resolver: ((String, [String: String]) -> String?)? = nil) -> String? {
         switch self {
-        case .bunCache(let project, _, _): return DevCacheRecognizer.bunCacheDir(project: project, env: env)
+        case .bunCache(let project, _, _):
+            return (resolver ?? { p, e in DevCacheRecognizer.bunCacheDir(project: p, env: e) })(project, env)
+        case .bunCacheDelete:
+            return nil
         }
     }
 
@@ -76,15 +83,17 @@ public enum CommandTarget: Codable, Sendable, Equatable {
         URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }
 
-    /// The folder the command must still clear before it runs.
+    /// The folder the action must still clear before it runs.
     public var path: String {
         switch self {
         case .bunCache(_, let path, _): return path
+        case .bunCacheDelete(let path, _): return path
         }
     }
 
-    /// Why the command must not run now, or nil when it still clears the planned folder.
-    public func mismatch(env: [String: String] = [:]) -> String? {
+    /// Why the action must not run now, or nil when it still clears the planned folder.
+    public func mismatch(env: [String: String] = [:],
+                         resolver: ((String, [String: String]) -> String?)? = nil) -> String? {
         switch self {
         case .bunCache(let project, let path, let real):
             let manifest = project + "/package.json"
@@ -96,7 +105,7 @@ public enum CommandTarget: Codable, Sendable, Equatable {
                 return L("这份列表记不得当初确认的目标，重新扫描后再清理",
                          "this list doesn't record the folder it verified; scan again before cleaning")
             }
-            guard let now = current(env: env) else {
+            guard let now = current(env: env, resolver: resolver) else {
                 return L("没法确认 bun 现在会清哪个目录，没有清理",
                          "can't tell which folder bun would clear now; nothing was removed")
             }
@@ -109,6 +118,28 @@ public enum CommandTarget: Codable, Sendable, Equatable {
             guard Self.canonical(path) == planned else {
                 return L("列出的目录 \(Fmt.home(path)) 已经被改到别处（符号链接或移动过），没有清理",
                          "the listed folder (\(Fmt.home(path))) has been moved or turned into a symlink; nothing was removed")
+            }
+            return nil
+        case .bunCacheDelete(let path, let real):
+            guard let planned = real else {
+                return L("这份列表记不得当初确认的目标，重新扫描后再清理",
+                         "this list doesn't record the folder it verified; scan again before cleaning")
+            }
+            // Refuse anything that is no longer that directory: a symlink, a plain file, or
+            // a folder reached through a parent that was redirected since the preview.
+            if let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isSymbolicLinkKey]),
+               values.isSymbolicLink == true {
+                return L("\(Fmt.home(path)) 现在是符号链接，没有删除",
+                         "\(Fmt.home(path)) is a symlink now; nothing was deleted")
+            }
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
+                return L("\(Fmt.home(path)) 不是一个目录（或已不存在），没有删除",
+                         "\(Fmt.home(path)) is not a folder (or is gone); nothing was deleted")
+            }
+            guard Self.canonical(path) == planned else {
+                return L("列出的目录 \(Fmt.home(path)) 已经被改到别处（符号链接或移动过），没有删除",
+                         "the listed folder (\(Fmt.home(path))) has been moved or turned into a symlink; nothing was deleted")
             }
             return nil
         }

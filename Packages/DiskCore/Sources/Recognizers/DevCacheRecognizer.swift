@@ -91,7 +91,7 @@ public enum DevCacheRecognizer {
     /// Where bun says its cache is, asked from our project. `bun pm cache rm` clears this
     /// folder, whatever $BUN_INSTALL, $XDG_CACHE_HOME or a bunfig.toml say, so it also
     /// answers whether the command would clear the folder the item lists.
-    static func bunCacheDir(project: String, env: [String: String] = [:]) -> String? {
+    public static func bunCacheDir(project: String, env: [String: String] = [:]) -> String? {
         let r = Shell.run(["bun", "pm", "cache"], cwd: project, timeout: 10, env: env)
         guard r.ok else { return nil }
         let p = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -115,7 +115,7 @@ public enum DevCacheRecognizer {
                     running: (() -> [Guards.Program]?)? = nil) -> Thing? {
         let path = ctx.home + "/.bun/install/cache"
         guard !ctx.isOffLimits(path) else { return nil }
-        guard let node = ctx.tree.find(path) else { return nil }
+        guard let node = ctx.tree.find(path), ctx.tree.isDir(node) else { return nil }
         let bytes = ctx.tree.size(node)
         guard bytes >= 50_000_000 else { return nil }
         let hasBun = installed ?? (Shell.which("bun") != nil)
@@ -136,7 +136,8 @@ public enum DevCacheRecognizer {
                                bytes: bytes, tier: .regenerable, action: .delete(path: path), restore: restore,
                                reason: L("bun 没装，缓存是下载过的包，需要时会重新下载",
                                          "bun is not installed; the folders hold downloaded packages, fetched again when needed"),
-                               preselected: false)
+                               preselected: false,
+                               target: .bunCacheDelete(path: path, real: CommandTarget.canonical(path)))
         } else if let projectDir, let resolved, samePath(resolved, path) {
             // Run from a project of ours, so bun never looks at one of the person's; and
             // only when bun resolves the same folder this item lists. The executor asks
@@ -182,7 +183,9 @@ public enum DevCacheRecognizer {
         } else if let changed, ctx.now.timeIntervalSince(changed) < Guards.quietPeriod {
             warnings.append(Guards.recentNote(changed: changed))
         } else if let programs {
-            if let p = Guards.program(using: path, in: programs) {
+            let real = CommandTarget.canonical(path)
+            if let p = Guards.program(using: path, in: programs)
+                ?? (real != path ? Guards.program(using: real, in: programs) : nil) {
                 warnings.append(L("\(p.summary)（PID \(p.pid)）正在用", "in use by \(p.summary) (PID \(p.pid))"))
             } else if changed == nil {
                 warnings.append(L("没有修改时间的证据，先不勾", "no evidence of when it last changed, so it stays unticked"))

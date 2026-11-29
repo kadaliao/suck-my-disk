@@ -353,14 +353,17 @@ final class Fixture {
 
     /// `env -i` with only what bun needs: the tests below must not inherit the machine's
     /// HOME, $BUN_INSTALL or bunfig, or a bug here could clear a real cache.
-    /// Real-bun cases run when bun is installed and are skipped otherwise, so the regular
-    /// suite passes on a machine without this optional tool. SMD_TEST_BUN=1 turns a missing
-    /// bun into a failure, for runs that mean to exercise the real command.
-    static func bunForIntegration() throws -> String? {
-        if let bun = Shell.which("bun") { return bun }
-        try #require(ProcessInfo.processInfo.environment["SMD_TEST_BUN"] == nil,
-                     "SMD_TEST_BUN is set but bun is not installed")
-        return nil
+    /// A stand-in for the tool: answers where it would clean, records every command, and
+    /// never touches the host's cache.
+    final class FakeTool: @unchecked Sendable {
+        var target: String?
+        var calls: [[String]] = []
+        func resolver(_ project: String, _ env: [String: String]) -> String? { target }
+        func runner(_ argv: [String], _ cwd: String?, _ env: [String: String],
+                    _ cancel: () -> Bool) -> ShellResult {
+            calls.append(argv)
+            return ShellResult(status: 0, stdout: "", stderr: "")
+        }
     }
 
     static func bunEnv(_ home: String, _ bun: String, _ extra: [String: String] = [:]) -> [String] {
@@ -494,6 +497,8 @@ final class Fixture {
         c.allowAnyPath = true
         let item = try #require(DevCacheRecognizer.bun(c, installed: false, running: { [] })?.items[0])
         #expect(item.action == .delete(path: f.path(".bun/install/cache")))
+        #expect(item.target == .bunCacheDelete(path: f.path(".bun/install/cache"),
+                                              real: CommandTarget.canonical(f.path(".bun/install/cache"))))
         #expect(item.preselected)
     }
 
@@ -527,8 +532,9 @@ final class Fixture {
     /// project of ours, with an empty environment and an isolated home, it clears exactly
     /// that one and leaves another cache alone. bun is asked first, and the test aborts if
     /// the answer is not the fixture folder: checking after `rm` would be too late.
-    @Test func bunCacheRmClearsOnlyTheListedCache() throws {
-        guard let bun = try Self.bunForIntegration() else { return }
+    @Test(.enabled(if: Shell.which("bun") != nil, "bun is not installed"))
+    func bunCacheRmClearsOnlyTheListedCache() throws {
+        let bun = try #require(Shell.which("bun"))
         let f = try Fixture()
         try f.file("home/.bun/install/cache/some-package-1.0.0.tgz", mb: 1)
         try f.file("other/.bun/install/cache/keep.tgz", mb: 1)
@@ -549,8 +555,9 @@ final class Fixture {
 
     /// $BUN_INSTALL sends the same command to `$BUN_INSTALL/install/cache`, not the folder
     /// the item lists: that is why the recognizer guides instead of running it there.
-    @Test func bunCacheRmFollowsCustomBunInstall() throws {
-        guard let bun = try Self.bunForIntegration() else { return }
+    @Test(.enabled(if: Shell.which("bun") != nil, "bun is not installed"))
+    func bunCacheRmFollowsCustomBunInstall() throws {
+        let bun = try #require(Shell.which("bun"))
         let f = try Fixture()
         try f.file("listed/.bun/install/cache/listed.tgz", mb: 1)
         try f.file("custom/install/cache/elsewhere.tgz", mb: 1)
@@ -571,8 +578,9 @@ final class Fixture {
 
     /// bun's own answer decides whether `cache rm` clears the folder the item lists: the
     /// default resolves to it, $BUN_INSTALL resolves to another one.
-    @Test func bunCacheDirIsWhatBunSays() throws {
-        guard let bun = try Self.bunForIntegration() else { return }
+    @Test(.enabled(if: Shell.which("bun") != nil, "bun is not installed"))
+    func bunCacheDirIsWhatBunSays() throws {
+        let bun = try #require(Shell.which("bun"))
         let f = try Fixture()
         try f.file("home/.bun/install/cache/p.tgz", mb: 1)
         try f.file("project/package.json", text: #"{"private":true}"#)
@@ -595,7 +603,6 @@ final class Fixture {
     /// executor asks bun again — from a fixture HOME so no host bunfig can take part — sees
     /// another folder, and leaves both caches alone.
     @Test func executorSkipsWhenBunCacheMovedAfterPlanning() throws {
-        guard try Self.bunForIntegration() != nil else { return }
         let f = try Fixture()
         try f.file("home/.bun/install/cache/listed.tgz", mb: 60)
         try f.file("elsewhere/install/cache/other.tgz", mb: 1)
@@ -606,15 +613,18 @@ final class Fixture {
                                                           cacheDir: { _ in f.path("home/.bun/install/cache") },
                                                           running: { [] })?.items[0])
         #expect(planned.action == .command(argv: ["bun", "pm", "cache", "rm"], cwd: f.path("project")))
+        let tool = FakeTool()
+        tool.target = f.path("elsewhere/install/cache")
         let ex = Executor(store: nil, log: { _ in }, note: nil, isCancelled: { false }, elevate: nil,
                           confirmForceQuit: nil, agentFolders: [],
-                          commandEnv: ["HOME": f.path("home"), "XDG_CONFIG_HOME": f.path("home/.config"),
-                                       "BUN_INSTALL": f.path("elsewhere")])
+                          commandResolver: tool.resolver, commandRunner: tool.runner)
         let out = ex.run([planned])
         #expect(out.count == 1)
         #expect(out[0].status == .skipped)
         // It skipped because the target moved, not because the query failed.
         #expect(out[0].message.contains("elsewhere"))
+        // And the cleanup command never ran.
+        #expect(tool.calls.isEmpty)
         #expect(FileManager.default.fileExists(atPath: f.path("home/.bun/install/cache/listed.tgz")))
         #expect(FileManager.default.fileExists(atPath: f.path("elsewhere/install/cache/other.tgz")))
     }
@@ -642,29 +652,86 @@ final class Fixture {
         #expect(FileManager.default.fileExists(atPath: f.path(".bun/install/cache/listed.tgz")))
     }
 
-    /// A parent folder turned into a symlink after the preview: the canonical path the plan
-    /// verified no longer matches, so the same command is not run there.
+    /// The parent of the cache is turned into a symlink after the preview. The canonical
+    /// folder the plan verified no longer matches, so the command is not run there and both
+    /// caches keep their marker.
     @Test func executorSkipsWhenTheCacheParentBecameASymlink() throws {
-        guard try Self.bunForIntegration() != nil else { return }
         let f = try Fixture()
         try f.file("home/.bun/install/cache/listed.tgz", mb: 60)
+        try f.file("other/install/cache/keep.tgz", mb: 1)
         try f.file("project/package.json", text: #"{"private":true}"#)
         var c = RecognizeContext(tree: f.scan(), activity: ActivityIndex(), home: f.path("home"))
         c.allowAnyPath = true
         let planned = try #require(DevCacheRecognizer.bun(c, installed: true, project: f.path("project"),
                                                           cacheDir: { _ in f.path("home/.bun/install/cache") },
                                                           running: { [] })?.items[0])
-        let real = f.path("home/.bun/install/cache-real")
-        try FileManager.default.moveItem(atPath: f.path("home/.bun/install/cache"), toPath: real)
-        try FileManager.default.createSymbolicLink(atPath: f.path("home/.bun/install/cache"),
-                                                   withDestinationPath: real)
+        // Redirect the parent (`install`), not the cache folder itself.
+        let moved = f.path("home/.bun/install-real")
+        try FileManager.default.moveItem(atPath: f.path("home/.bun/install"), toPath: moved)
+        try FileManager.default.createSymbolicLink(atPath: f.path("home/.bun/install"),
+                                                   withDestinationPath: moved)
+        let tool = FakeTool()
+        tool.target = f.path("home/.bun/install/cache")   // the tool still names the same spelling
         let ex = Executor(store: nil, log: { _ in }, note: nil, isCancelled: { false }, elevate: nil,
                           confirmForceQuit: nil, agentFolders: [],
-                          commandEnv: ["HOME": f.path("home"), "XDG_CONFIG_HOME": f.path("home/.config")])
+                          commandResolver: tool.resolver, commandRunner: tool.runner)
         let out = ex.run([planned])
         #expect(out.count == 1)
         #expect(out[0].status == .skipped)
-        #expect(FileManager.default.fileExists(atPath: real + "/listed.tgz"))
+        // The reason names the mismatch and says nothing was removed.
+        #expect(out[0].message.contains("没有清理") || out[0].message.contains("nothing was removed"))
+        #expect(out[0].message.contains("install"))
+        #expect(tool.calls.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: moved + "/cache/listed.tgz"))
+        #expect(FileManager.default.fileExists(atPath: f.path("other/install/cache/keep.tgz")))
+    }
+
+    /// With no bun the folder is deleted, and that fallback carries the same protection: a
+    /// parent redirected after the preview stops the delete, and the data survives.
+    @Test func executorSkipsDeleteWhenTheCacheParentMoved() throws {
+        let f = try Fixture()
+        try f.file("home/.bun/install/cache/listed.tgz", mb: 60)
+        var c = RecognizeContext(tree: f.scan(), activity: ActivityIndex(), home: f.path("home"))
+        c.allowAnyPath = true
+        let planned = try #require(DevCacheRecognizer.bun(c, installed: false, running: { [] })?.items[0])
+        #expect(planned.action == .delete(path: f.path("home/.bun/install/cache")))
+        let moved = f.path("home/.bun/install-real")
+        try FileManager.default.moveItem(atPath: f.path("home/.bun/install"), toPath: moved)
+        try FileManager.default.createSymbolicLink(atPath: f.path("home/.bun/install"),
+                                                   withDestinationPath: moved)
+        let ex = Executor(store: nil, log: { _ in }, note: nil, isCancelled: { false }, elevate: nil,
+                          confirmForceQuit: nil, agentFolders: [])
+        let out = ex.run([planned])
+        #expect(out.count == 1)
+        #expect(out[0].status == .skipped)
+        #expect(out[0].message.contains("改到别处") || out[0].message.contains("moved"))
+        #expect(FileManager.default.fileExists(atPath: moved + "/cache/listed.tgz"))
+    }
+
+    /// A large regular file named `cache` is not a cache folder: it is never listed.
+    @Test func bunCacheIgnoresAPlainFileNamedCache() throws {
+        let f = try Fixture()
+        try f.file(".bun/install/cache", mb: 60)
+        var c = RecognizeContext(tree: f.scan(), activity: ActivityIndex(), home: f.root)
+        c.allowAnyPath = true
+        #expect(DevCacheRecognizer.bun(c, installed: false, running: { [] }) == nil)
+    }
+
+    /// An old report carries a plain delete with no verified folder: it is skipped too.
+    @Test func executorSkipsOldBunDeleteWithoutATarget() throws {
+        let f = try Fixture()
+        try f.file(".bun/install/cache/listed.tgz", mb: 60)
+        let stale = ReclaimItem(id: "cache:bun", label: "bun download cache", path: f.path(".bun/install/cache"),
+                                bytes: 60 << 20, tier: .regenerable,
+                                action: .delete(path: f.path(".bun/install/cache")),
+                                reason: "an old report", preselected: true)
+        #expect(stale.target == nil)
+        let ex = Executor(store: nil, log: { _ in }, note: nil, isCancelled: { false }, elevate: nil,
+                          confirmForceQuit: nil, agentFolders: [])
+        let out = ex.run([stale])
+        #expect(out.count == 1)
+        #expect(out[0].status == .skipped)
+        #expect(FileManager.default.fileExists(atPath: f.path(".bun/install/cache/listed.tgz")))
     }
 
     /// No change time in the index and the folder itself unreadable: no evidence, no tick.
