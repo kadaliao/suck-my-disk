@@ -83,6 +83,12 @@ public enum CommandTarget: Codable, Sendable, Equatable {
         URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }
 
+    /// Still a folder, not a file that took its place after the preview.
+    public static func isDirectory(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+    }
+
     /// The folder the action must still clear before it runs.
     public var path: String {
         switch self {
@@ -104,6 +110,10 @@ public enum CommandTarget: Codable, Sendable, Equatable {
             guard let planned = real else {
                 return L("这份列表记不得当初确认的目标，重新扫描后再清理",
                          "this list doesn't record the folder it verified; scan again before cleaning")
+            }
+            guard Self.isDirectory(path) else {
+                return L("\(Fmt.home(path)) 不是一个目录（或已不存在），没有清理",
+                         "\(Fmt.home(path)) is not a folder (or is gone); nothing was removed")
             }
             guard let now = current(env: env, resolver: resolver) else {
                 return L("没法确认 bun 现在会清哪个目录，没有清理",
@@ -132,8 +142,7 @@ public enum CommandTarget: Codable, Sendable, Equatable {
                 return L("\(Fmt.home(path)) 现在是符号链接，没有删除",
                          "\(Fmt.home(path)) is a symlink now; nothing was deleted")
             }
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
+            guard Self.isDirectory(path) else {
                 return L("\(Fmt.home(path)) 不是一个目录（或已不存在），没有删除",
                          "\(Fmt.home(path)) is not a folder (or is gone); nothing was deleted")
             }

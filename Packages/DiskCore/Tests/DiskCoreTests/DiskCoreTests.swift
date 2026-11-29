@@ -643,12 +643,16 @@ final class Fixture {
         let data = try JSONEncoder().encode(old)
         let stale = try JSONDecoder().decode(ReclaimItem.self, from: data)
         #expect(stale.target == nil)
+        // A fixture tool, so a broken guard cannot launch bun against the host cache.
+        let tool = FakeTool()
         let ex = Executor(store: nil, log: { _ in }, note: nil, isCancelled: { false }, elevate: nil,
-                          confirmForceQuit: nil, agentFolders: [])
+                          confirmForceQuit: nil, agentFolders: [],
+                          commandResolver: tool.resolver, commandRunner: tool.runner)
         let out = ex.run([stale])
         #expect(out.count == 1)
         #expect(out[0].status == .skipped)
         #expect(out[0].message.contains("旧版本") || out[0].message.contains("predates"))
+        #expect(tool.calls.isEmpty)
         #expect(FileManager.default.fileExists(atPath: f.path(".bun/install/cache/listed.tgz")))
     }
 
@@ -706,6 +710,33 @@ final class Fixture {
         #expect(out[0].status == .skipped)
         #expect(out[0].message.contains("改到别处") || out[0].message.contains("moved"))
         #expect(FileManager.default.fileExists(atPath: moved + "/cache/listed.tgz"))
+    }
+
+    /// The folder is replaced by a regular file after the preview. The command must not be
+    /// handed to bun, and the file stays.
+    @Test func executorSkipsWhenTheCacheBecameAPlainFile() throws {
+        let f = try Fixture()
+        try f.file("home/.bun/install/cache/listed.tgz", mb: 60)
+        try f.file("project/package.json", text: #"{"private":true}"#)
+        let cache = f.path("home/.bun/install/cache")
+        var c = RecognizeContext(tree: f.scan(), activity: ActivityIndex(), home: f.path("home"))
+        c.allowAnyPath = true
+        let planned = try #require(DevCacheRecognizer.bun(c, installed: true, project: f.path("project"),
+                                                          cacheDir: { _ in cache },
+                                                          running: { [] })?.items[0])
+        // Same path, now a regular file.
+        try FileManager.default.removeItem(atPath: cache)
+        try Data("not a cache".utf8).write(to: URL(fileURLWithPath: cache))
+        let tool = FakeTool()
+        tool.target = cache
+        let ex = Executor(store: nil, log: { _ in }, note: nil, isCancelled: { false }, elevate: nil,
+                          confirmForceQuit: nil, agentFolders: [],
+                          commandResolver: tool.resolver, commandRunner: tool.runner)
+        let out = ex.run([planned])
+        #expect(out.count == 1)
+        #expect(out[0].status == .skipped)
+        #expect(tool.calls.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: cache))
     }
 
     /// A large regular file named `cache` is not a cache folder: it is never listed.
