@@ -87,7 +87,6 @@ enum DockIcon {
     static var enabled: Bool { UserDefaults.standard.bool(forKey: key) }
 
     private static var installed = false
-    private static var hidden = false
 
     /// Watch window state once, at launch. Does not settle the policy yet: at that point the
     /// main window may not exist, and hiding for it would flash the icon out and back.
@@ -95,6 +94,14 @@ enum DockIcon {
         guard !installed else { return }
         installed = true
         let center = NotificationCenter.default
+        // Activation can arrive before the scene creates or finally hides its window (a
+        // `--hidden` launch opened through LaunchServices, for example). Settle once more
+        // shortly after, when the window list is stable.
+        center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                MainActor.assumeIsolated { evaluate() }
+            }
+        }
         for name in [NSWindow.didMiniaturizeNotification,
                      NSWindow.didDeminiaturizeNotification,
                      NSWindow.willCloseNotification,
@@ -122,8 +129,10 @@ enum DockIcon {
     }
 
     private static func apply(hidden want: Bool) {
-        guard hidden != want else { return }
-        hidden = want
-        NSApp.setActivationPolicy(want ? .accessory : .regular)
+        let target: NSApplication.ActivationPolicy = want ? .accessory : .regular
+        // Compare against what AppKit has now, not what we last asked for: `setActivationPolicy`
+        // can fail, and the next window event must retry instead of skipping the switch.
+        guard NSApp.activationPolicy() != target else { return }
+        NSApp.setActivationPolicy(target)
     }
 }
