@@ -33,7 +33,7 @@ issue; follow [SECURITY.md](SECURITY.md).
 
 ## Development setup
 
-Requirements: macOS 26 or later, Xcode 26 or later, and
+Requirements: Xcode 26 or later on a macOS it supports, and
 [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 for the app.
 

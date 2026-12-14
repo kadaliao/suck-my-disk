@@ -5,7 +5,7 @@
 <h1 align="center">SuckMyDisk</h1>
 
 <p align="center">
-  一款又快又实在的 macOS 26 磁盘空间工具。<br>
+  一款又快又实在的 macOS 磁盘空间工具。<br>
   它认得出项目、渲染帧、开发缓存、本地模型和应用，告诉你哪些可以放心删。
 </p>
 
@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/kadaliao/suck-my-disk/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/kadaliao/suck-my-disk"></a>
-  <img alt="macOS 26 及以上" src="https://img.shields.io/badge/macOS-26%2B-blue">
+  <img alt="macOS 15 及以上" src="https://img.shields.io/badge/macOS-15%2B-blue">
   <a href="LICENSE"><img alt="许可证" src="https://img.shields.io/github/license/kadaliao/suck-my-disk"></a>
 </p>
 
@@ -71,7 +71,7 @@ SuckMyDisk 告诉你那*是什么*、能不能重新生成、删了实际能腾�
 
 ## 系统要求
 
-- macOS 26（Tahoe）或更新版本，Apple 芯片或 Intel 都行。
+- macOS 15（Sequoia）或更新版本，Apple 芯片或 Intel 都行。Liquid Glass 效果要 macOS 26 才有，macOS 15 上用系统标准的材质和按钮。
 - 建议开启「完全磁盘访问」，数字才完整（见下文）。
 
 ## 安装

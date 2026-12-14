@@ -226,7 +226,7 @@ struct TreemapView: View {
         }
         .padding(14)
         .frame(maxWidth: 560)
-        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .glassPanel(in: .rect(cornerRadius: 16))
         .padding(12)
     }
 

@@ -5,7 +5,7 @@
 <h1 align="center">SuckMyDisk</h1>
 
 <p align="center">
-  A fast, honest disk-space tool for macOS 26.<br>
+  A fast, honest disk-space tool for macOS.<br>
   It recognizes projects, render frames, dev caches, local models and apps, and tells you what can safely go.
 </p>
 
@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/kadaliao/suck-my-disk/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/kadaliao/suck-my-disk"></a>
-  <img alt="macOS 26 or later" src="https://img.shields.io/badge/macOS-26%2B-blue">
+  <img alt="macOS 15 or later" src="https://img.shields.io/badge/macOS-15%2B-blue">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/kadaliao/suck-my-disk"></a>
 </p>
 
@@ -82,7 +82,8 @@ back.
 
 ## Requirements
 
-- macOS 26 (Tahoe) or later, Apple silicon or Intel.
+- macOS 15 (Sequoia) or later, Apple silicon or Intel. Liquid Glass needs
+  macOS 26; macOS 15 gets standard materials and buttons.
 - Full Disk Access is recommended for complete numbers (see below).
 
 ## Install

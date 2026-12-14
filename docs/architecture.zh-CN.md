@@ -7,7 +7,7 @@ SuckMyDisk 怎样把一块磁盘变成一份「哪些可以放心删」的清单
 ## 目录结构
 
 ```
-App/                          SwiftUI app (macOS 26, Liquid Glass)
+App/                          SwiftUI app (macOS 15 and later, Liquid Glass on 26)
   SuckMyDiskApp.swift         window, menu bar item, Settings, ⌘R
   AppModel.swift              state: index, live loop, report, selection, cleanup
   Updater.swift               self-update schedule: when to check, download, install, relaunch

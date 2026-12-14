@@ -89,7 +89,7 @@ struct OverviewView: View {
                 } label: {
                     Label(L("一键清理", "Clean Up"), systemImage: "sparkles").padding(.horizontal, 10).padding(.vertical, 4)
                 }
-                .buttonStyle(.glassProminent)
+                .prominentGlassButton()
                 .controlSize(.extraLarge)
                 .disabled(plan.items.isEmpty || model.isBusy)
             }

@@ -156,7 +156,7 @@ struct StatusPill: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .glassEffect(.regular, in: .capsule)
+        .glassPanel(in: .capsule)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
@@ -183,6 +183,28 @@ struct FirstScanView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+extension View {
+    /// Something that floats over content: Liquid Glass, or before macOS 26 the system material
+    /// with an edge and a shadow, since the material alone blends into a plain background.
+    @ViewBuilder func glassPanel(in shape: some InsettableShape) -> some View {
+        if #available(macOS 26.0, *) {
+            glassEffect(.regular, in: shape)
+        } else {
+            background(.regularMaterial.shadow(.drop(color: .black.opacity(0.18), radius: 8, y: 2)), in: shape)
+                .overlay(shape.strokeBorder(.separator))
+        }
+    }
+
+    /// The main action of a page or a panel.
+    @ViewBuilder func prominentGlassButton() -> some View {
+        if #available(macOS 26.0, *) {
+            buttonStyle(.glassProminent)
+        } else {
+            buttonStyle(.borderedProminent)
+        }
     }
 }
 
@@ -249,13 +271,13 @@ struct SelectionBar: View {
             } label: {
                 Text(L("清理…", "Clean Up…")).padding(.horizontal, 8)
             }
-            .buttonStyle(.glassProminent)
+            .prominentGlassButton()
             .controlSize(.large)
             .disabled(plan.items.isEmpty || reason != nil)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .glassPanel(in: .rect(cornerRadius: 18))
         .padding(16)
     }
 }

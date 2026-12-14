@@ -205,6 +205,17 @@ private struct RingArc: View {
     }
 }
 
+private extension AnyTransition {
+    /// A finished item's symbol draws itself; before macOS 26 it pops in.
+    static var resultSymbol: AnyTransition {
+        if #available(macOS 26.0, *) {
+            AnyTransition(.symbolEffect(.drawOn))
+        } else {
+            AnyTransition(.symbolEffect(.appear))
+        }
+    }
+}
+
 /// Its own view: the number ticks twice a second and redraws only this.
 private struct CleanRunCenter: View {
     var run: CleanRun
@@ -216,7 +227,7 @@ private struct CleanRunCenter: View {
                 Image(systemName: run.failed > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                     .font(.system(size: size * 0.13))
                     .foregroundStyle(run.failed > 0 ? .orange : .green)
-                    .transition(.symbolEffect(.drawOn))
+                    .transition(.resultSymbol)
             }
             Text(run.finished ? L("腾出了", "Freed") : L("已腾出", "Freed so far"))
                 .font(.callout)
@@ -325,7 +336,7 @@ private struct CleanRunRow: View {
         case .running:
             ProgressView().controlSize(.small)
         case .done:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(row.color).transition(.symbolEffect(.drawOn))
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(row.color).transition(.resultSymbol)
         case .skipped:
             Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
         case .failed:

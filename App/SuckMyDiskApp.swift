@@ -130,8 +130,9 @@ struct RootView: View {
             .listStyle(.sidebar)
             .safeAreaInset(edge: .bottom) { UpdateCard() }
             .animation(.smooth, value: updater.release)
-            .navigationSplitViewColumnWidth(min: 200, ideal: 220)
             .toolbar(removing: model.cleanRun == nil ? nil : .sidebarToggle)
+            // Outermost: macOS 15 ignores it under another modifier.
+            .navigationSplitViewColumnWidth(min: 200, ideal: 220)
         } detail: {
             detail
                 .toolbar {
@@ -164,31 +165,8 @@ struct RootView: View {
         .sheet(isPresented: $model.confirming) { CleanSheet() }
     }
 
-    @ViewBuilder
     private func sidebarRow(_ s: Section) -> some View {
-        Label {
-            HStack {
-                Text(s.title)
-                Spacer()
-                // Apps: what they take up; uninstalling all of them is not "reclaimable".
-                // Browsers: how many; what they hold is records more than space.
-                if s == .browsers, case let n = model.things(.browser).count, n > 0 {
-                    Text("\(n)")
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                } else if let k = s.kind, case let b = k == .app ? model.occupied(k) : model.reclaimable(k), b > 0 {
-                    Text(Fmt.bytes(b))
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-            }
-        } icon: {
-            Image(systemName: s.symbol)
-                .foregroundStyle(s.kind?.color ?? .accentColor)
-        }
-        .tag(Page.section(s))
+        SidebarRow(section: s).tag(Page.section(s))
     }
 
     private func diskRow(_ d: ExternalDisk) -> some View {
@@ -225,6 +203,38 @@ struct RootView: View {
             // Each list starts fresh: its own groups open, its own search.
             default: CategoryView(kind: model.section.kind!).id(model.section)
             }
+        }
+    }
+}
+
+/// A view of its own, so it follows the model itself: on macOS 15 a row that reads the model
+/// inside the list's ForEach can miss the report arriving and never show its size.
+private struct SidebarRow: View {
+    @Environment(AppModel.self) private var model
+    var section: Section
+
+    var body: some View {
+        Label {
+            HStack {
+                Text(section.title)
+                Spacer()
+                // Apps: what they take up; uninstalling all of them is not "reclaimable".
+                // Browsers: how many; what they hold is records more than space.
+                if section == .browsers, case let n = model.things(.browser).count, n > 0 {
+                    Text("\(n)")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                } else if let k = section.kind, case let b = k == .app ? model.occupied(k) : model.reclaimable(k), b > 0 {
+                    Text(Fmt.bytes(b))
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } icon: {
+            Image(systemName: section.symbol)
+                .foregroundStyle(section.kind?.color ?? .accentColor)
         }
     }
 }

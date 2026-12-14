@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "DiskCore",
-    platforms: [.macOS("26.0")],
+    platforms: [.macOS("15.0")],
     products: [
         .library(name: "DiskCore", targets: ["DiskIndex", "Insights", "Recognizers", "Reclaim", "Update", "Privileged"]),
         .library(name: "Privileged", targets: ["Privileged"]),

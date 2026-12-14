@@ -24,7 +24,7 @@
 
 ## 开发环境
 
-需要 macOS 26 或更新版本、Xcode 26 或更新版本；构建 App 还需要 [XcodeGen](https://github.com/yonaskolb/XcodeGen)（`brew install xcodegen`）。
+需要 Xcode 26 或更新版本，以及它支持的 macOS；构建 App 还需要 [XcodeGen](https://github.com/yonaskolb/XcodeGen)（`brew install xcodegen`）。
 
 **引擎和命令行。** Swift 包不需要 Xcode 工程：
 

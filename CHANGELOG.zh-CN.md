@@ -6,6 +6,10 @@ SuckMyDisk 的所有重要变化都记在这里。格式参照 [Keep a Changelog
 
 ## [未发布]
 
+### 新增
+
+- **支持 macOS 15（Sequoia）**，App 和 `smd` 都可以用；之前两者都要 macOS 26。App 在 macOS 15 上用系统标准的材质和按钮，在 macOS 26 及以上仍是 Liquid Glass（[#11](https://github.com/kadaliao/suck-my-disk/issues/11)）。
+
 ## [0.10.2] - 2026-12-01
 
 需要 macOS 26 或更高版本，支持 Apple 芯片和 Intel。已用 Developer ID 签名并通过 Apple 公证。从 0.10.1 升级会沿用现有索引，无需全盘重扫。

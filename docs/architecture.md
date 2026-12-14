@@ -9,7 +9,7 @@ executor.
 ## Layout
 
 ```
-App/                          SwiftUI app (macOS 26, Liquid Glass)
+App/                          SwiftUI app (macOS 15 and later, Liquid Glass on 26)
   SuckMyDiskApp.swift         window, menu bar item, Settings, ⌘R
   AppModel.swift              state: index, live loop, report, selection, cleanup
   Updater.swift               self-update schedule: when to check, download, install, relaunch
