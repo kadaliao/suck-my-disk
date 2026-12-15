@@ -260,9 +260,10 @@ struct ItemRow: View {
     private var itemParentPath: String? { nil }
 
     /// Records for what is erased (sizes there are next to nothing), otherwise the size it frees.
+    /// A guide item frees nothing; its size says what it takes up, as in `smd things`.
     static func amount(_ item: ReclaimItem) -> String {
         if let n = item.records { return L("\(Fmt.count(n)) 条", n == 1 ? "1 record" : "\(Fmt.count(n)) records") }
-        if item.tier == .guide || (item.tier == .erase && item.estimate == 0) { return "" }
+        if (item.tier == .guide && item.bytes == 0) || (item.tier == .erase && item.estimate == 0) { return "" }
         return Fmt.bytes(item.estimate) + (item.estimateIsLowerBound ? "+" : "")
     }
 

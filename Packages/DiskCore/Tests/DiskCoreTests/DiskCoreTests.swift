@@ -349,6 +349,90 @@ final class Fixture {
         #expect(DevCacheRecognizer.npx(context(tree), base: f.path("npx")) == nil)
     }
 
+    // MARK: developer tools (guidance only)
+
+    func symlink(_ f: Fixture, _ rel: String, to target: String) throws {
+        try FileManager.default.createDirectory(atPath: (f.path(rel) as NSString).deletingLastPathComponent,
+                                                withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: f.path(rel), withDestinationPath: target)
+    }
+
+    @Test func devToolsAreGuidanceOnly() throws {
+        let f = try Fixture()
+        // Gradle's caches and wrapper together pass 100 MB; the index folds ~/.gradle into one node.
+        try f.file("home/.gradle/caches/modules-2/files-2.1/lib.jar", mb: 48)
+        try f.file("home/.gradle/wrapper/dists/gradle-8.10-bin/gradle-8.10-bin.zip", mb: 48)
+        // ~/.m2 moved elsewhere: named with its target, not measured, even though the target is scanned.
+        try f.file("elsewhere/m2/repository/com/example/lib.jar", mb: 30)
+        try symlink(f, "home/.m2", to: f.path("elsewhere/m2"))
+        try f.file("system/JavaVirtualMachines/temurin-21.jdk/Contents/Home/lib/modules", mb: 48)
+        try f.file("home/Library/Java/JavaVirtualMachines/openjdk-22/Contents/Home/lib/modules", mb: 48)
+        try f.file("home/Library/Android/sdk/system-images/android-35/google_apis/arm64-v8a/system.img", mb: 48)
+        try f.file("home/Library/Android/sdk/platforms/android-35/android.jar", mb: 5)   // too small
+        try symlink(f, "home/Library/Android/sdk/ndk", to: "/Volumes/NoSuchDisk/android/ndk")
+        try f.file("home/.android/avd/Pixel_8.avd/userdata-qemu.img", mb: 48)
+        try f.file("home/.android/avd/Pixel_8.ini", text: "path=whatever")
+        try f.file("home/.android/avd/Tiny.avd/config.ini", mb: 1)                      // too small
+        try symlink(f, "home/.android/avd/Old_Tablet.avd", to: "../../../NoSuchDisk/Old_Tablet.avd")
+        let tree = f.scan()
+        var c = RecognizeContext(tree: tree, activity: ActivityIndex(), home: f.path("home"))
+        c.allowAnyPath = true
+        let things = DevCacheRecognizer.devTools(c, systemJDKs: f.path("system/JavaVirtualMachines"))
+        let byID = Dictionary(things.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        #expect(Set(byID.keys) == ["devtool:gradle", "devtool:maven", "devtool:jdk", "devtool:android-sdk", "devtool:avd"])
+
+        // Only explained: no action, never ticked, nothing to free, nothing Clean Up or the map can pick.
+        let items = things.flatMap(\.items)
+        #expect(items.allSatisfy { $0.tier == .guide && $0.action == .none && !$0.preselected && !$0.reason.isEmpty })
+        #expect(things.allSatisfy { $0.kind == .devCache && $0.reclaimable == 0 && $0.detail != nil })
+        #expect(Planner.plan(things: things, selected: nil).items.isEmpty)
+        #expect(Planner.plan(things: things, selected: Set(items.map(\.id))).items.isEmpty)
+        #expect(items.compactMap(\.path).allSatisfy { Report.items(at: $0, in: things).isEmpty })
+        // The app drops items whose path the index doesn't have: a symlink item has no path.
+        #expect(items.allSatisfy { $0.path.map { tree.find($0) != nil } ?? ($0.bytes == 0) })
+
+        let gradle = try #require(byID["devtool:gradle"]?.items.first)
+        #expect(gradle.path == f.path("home/.gradle") && gradle.bytes >= 100_000_000)
+        let maven = try #require(byID["devtool:maven"]?.items.first)
+        #expect(maven.bytes == 0 && maven.path == nil && maven.label == f.path("home/.m2") + " → " + f.path("elsewhere/m2"))
+
+        let jdk = try #require(byID["devtool:jdk"])
+        #expect(jdk.path == nil)   // JDKs from both folders
+        #expect(Set(jdk.items.map(\.label)) == ["temurin-21.jdk", "openjdk-22"])
+        #expect(jdk.items.first { $0.label == "temurin-21.jdk" }?.reason.contains("brew uninstall --cask") == true)
+        #expect(jdk.items.first { $0.label == "openjdk-22" }?.reason.contains("IntelliJ IDEA") == true)
+
+        let sdk = try #require(byID["devtool:android-sdk"])
+        #expect(Set(sdk.items.map(\.label)) == ["system-images", "ndk → /Volumes/NoSuchDisk/android/ndk"])
+        #expect(sdk.items.first { $0.label.hasPrefix("ndk") }?.bytes == 0)
+        #expect(sdk.bytes >= sdk.items.reduce(0) { $0 + $1.bytes })
+
+        let avd = try #require(byID["devtool:avd"])
+        #expect(avd.items.map(\.label) == ["Pixel_8", "Old_Tablet → " + f.path("home/.android/avd/../../../NoSuchDisk/Old_Tablet.avd")])
+        #expect(avd.items[0].bytes >= 50_000_000 && avd.items[0].id == "devtool:avd:" + f.path("home/.android/avd/Pixel_8.avd"))
+        #expect(avd.items[1].bytes == 0 && avd.path == f.path("home/.android/avd"))
+    }
+
+    /// A tool folder that is itself a symlink, or sits under one, is named, never entered;
+    /// a path the recognizers must not read is not listed at all.
+    @Test func movedDevToolFoldersAreNamedNotEntered() throws {
+        let f = try Fixture()
+        try f.file("home/Library/Android/README", text: "")
+        try symlink(f, "home/Library/Android/sdk", to: "/Volumes/External/android-sdk")
+        try symlink(f, "home/.android", to: "/Volumes/External/dot-android")
+        try symlink(f, "home/.gradle", to: "/Volumes/External/gradle")
+        var c = RecognizeContext(tree: f.scan(), activity: ActivityIndex(), home: f.path("home"))
+        c.allowAnyPath = true
+        c.offLimits = [f.path("home/.gradle")]
+        let things = DevCacheRecognizer.devTools(c, systemJDKs: f.path("system/JavaVirtualMachines"))
+        #expect(Set(things.map(\.id)) == ["devtool:android-sdk", "devtool:avd"])
+        #expect(things.allSatisfy { $0.bytes == 0 && $0.items.count == 1 && $0.items[0].bytes == 0 && $0.items[0].path == nil })
+        let sdk = try #require(things.first { $0.id == "devtool:android-sdk" }?.items.first)
+        #expect(sdk.label == f.path("home/Library/Android/sdk") + " → /Volumes/External/android-sdk")
+        let avd = try #require(things.first { $0.id == "devtool:avd" }?.items.first)
+        #expect(avd.label == f.path("home/.android") + " → /Volumes/External/dot-android")
+    }
+
     // MARK: bun cache
 
     /// `env -i` with only what bun needs: the tests below must not inherit the machine's

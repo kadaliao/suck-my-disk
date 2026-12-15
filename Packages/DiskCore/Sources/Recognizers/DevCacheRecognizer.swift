@@ -57,6 +57,7 @@ public enum DevCacheRecognizer {
         if let t = simulators(ctx) { things.append(t) }
         if let t = derivedData(ctx) { things.append(t) }
         if let t = docker(ctx) { things.append(t) }
+        things += devTools(ctx)
         return things
     }
 
@@ -477,5 +478,205 @@ public enum DevCacheRecognizer {
             return UInt64((Double(t.dropLast(u.count)) ?? 0) * m)
         }
         return 0
+    }
+
+    // MARK: Developer tools (guidance only)
+
+    /// A tool's folder is listed from this size; a part inside one (a JDK, an SDK component,
+    /// a virtual device) from `partMin`.
+    static let toolMin: UInt64 = 100_000_000
+    static let partMin: UInt64 = 50_000_000
+
+    /// SDKs, JDKs, emulators and dependency stores that other tools manage. They are listed so
+    /// the space is explained, with how to clean it in that tool: never acted on, never ticked,
+    /// never counted as reclaimable. Sizes come from the index. A folder moved elsewhere behind
+    /// a symlink is named with its target, never followed.
+    static func devTools(_ ctx: RecognizeContext, systemJDKs: String = "/Library/Java/JavaVirtualMachines") -> [Thing] {
+        let h = ctx.home
+        var things: [Thing] = []
+        // The index folds ~/.gradle (projects' .gradle folders share the name), so its caches
+        // and wrapper/dists can't be told apart: the whole folder is one item.
+        if let t = toolFolder(
+            ctx, id: "devtool:gradle", title: "Gradle", path: h + "/.gradle",
+            label: L("Gradle 用户目录", "Gradle user home"),
+            reason: L("依赖缓存（caches）、Wrapper 下载的各版本 Gradle（wrapper/dists）等",
+                      "the dependency cache (caches), Gradle versions the wrapper downloaded (wrapper/dists) and more"),
+            restore: L("下次构建时重新下载，没网时构建会失败", "downloaded again on the next build; offline builds fail until then"),
+            detail: L("Gradle 会自己定期清掉不再用的部分。要手动清，先在项目里运行 `./gradlew --stop` 停掉守护进程，再删 caches 或 wrapper/dists",
+                      "Gradle removes parts it no longer uses on its own. To clear it by hand, run `./gradlew --stop` in a project, then delete caches or wrapper/dists")
+        ) { things.append(t) }
+        if let t = toolFolder(
+            ctx, id: "devtool:maven", title: "Maven", path: h + "/.m2/repository",
+            label: L("Maven 本地仓库", "Maven local repository"),
+            reason: L("下载的依赖，以及用 `mvn install` 装进来的制品", "downloaded dependencies, and artifacts installed with `mvn install`"),
+            restore: L("下载的依赖构建时会重新下载，本地 install 的找不回来", "downloaded ones come back on the next build; locally installed ones don't"),
+            detail: L("只在这台 Mac 上 install 过的制品删了就找不回来，没网时也没法构建。确认没有这类制品后，再删不用的目录",
+                      "Artifacts installed only on this Mac can't be downloaded again, and offline builds fail. Make sure none are left before deleting folders you don't need")
+        ) { things.append(t) }
+        if let t = jdks(ctx, system: systemJDKs) { things.append(t) }
+        if let t = androidSDK(ctx) { things.append(t) }
+        if let t = androidDevices(ctx) { things.append(t) }
+        return things
+    }
+
+    /// A tool's folder or the symlink in its place.
+    struct Link { var path: String; var target: String }
+    enum Place { case folder(NodeID), link(Link) }
+
+    static func place(_ ctx: RecognizeContext, _ path: String) -> Place? {
+        guard !ctx.isOffLimits(path) else { return nil }
+        if let n = ctx.tree.find(path) { return ctx.tree.isDir(n) ? .folder(n) : nil }
+        return link(ctx, toward: path).map(Place.link)
+    }
+
+    /// The symlink that keeps `path` out of the index, if one does: the first part of it below
+    /// the deepest folder the index has. Only that entry is looked at (lstat, readlink), so
+    /// nothing behind a link is read: it may be another disk, or a folder macOS guards.
+    static func link(_ ctx: RecognizeContext, toward path: String) -> Link? {
+        let tree = ctx.tree
+        let std = (path as NSString).standardizingPath
+        for p in [std, Firmlinks.dataPath(std)] {
+            guard let hit = tree.nearest(p), !hit.exact, entered(tree, hit.node) else { continue }
+            let base = tree.path(hit.node)
+            guard std.hasPrefix(base + "/"), let next = std.dropFirst(base.count + 1).split(separator: "/").first else { continue }
+            let entry = base + "/" + next
+            return ctx.isOffLimits(entry) ? nil : symlink(entry)
+        }
+        return nil
+    }
+
+    /// `path` itself when it is a symlink, with its target as written (never resolved).
+    static func symlink(_ path: String) -> Link? {
+        var st = stat()
+        guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFLNK,
+              let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path) else { return nil }
+        // A relative target is read from the folder the link is in.
+        return Link(path: path, target: target.hasPrefix("/") ? target : (path as NSString).deletingLastPathComponent + "/" + target)
+    }
+
+    /// The scan went inside: not another volume, an unreadable folder or an iCloud placeholder.
+    static func entered(_ tree: ScanTree, _ n: NodeID) -> Bool {
+        tree.node(n).pointee.flags & (SM_F_MOUNTPOINT | SM_F_DENIED | SM_F_DATALESS) == 0
+    }
+
+    static func guide(_ id: String, _ label: String, path: String, bytes: UInt64, reason: String,
+                      restore: String? = nil) -> ReclaimItem {
+        ReclaimItem(id: id, label: label, path: path, bytes: bytes, tier: .guide, action: .none,
+                    restore: restore, reason: reason, preselected: false)
+    }
+
+    /// No size: the data is wherever the link points. No path either: the index has no node
+    /// for a symlink, and the app drops items whose path is not in the index.
+    static func linkItem(_ id: String, _ name: String, _ link: Link) -> ReclaimItem {
+        ReclaimItem(id: id, label: name + " → " + Fmt.home(link.target), path: nil, bytes: 0, tier: .guide, action: .none,
+                    reason: L("符号链接，数据在它指向的位置；扫描不跟进链接，这里不计大小",
+                              "a symlink: the data is where it points, and the scan doesn't follow links, so no size is counted here"),
+                    preselected: false)
+    }
+
+    /// One tool, one folder.
+    static func toolFolder(_ ctx: RecognizeContext, id: String, title: String, path: String, label: String,
+                           reason: String, restore: String, detail: String) -> Thing? {
+        let item: ReclaimItem
+        switch place(ctx, path) {
+        case .folder(let n)?:
+            guard ctx.tree.size(n) >= toolMin else { return nil }
+            item = guide(id, label, path: path, bytes: ctx.tree.size(n), reason: reason, restore: restore)
+        case .link(let link)?:
+            item = linkItem(id, Fmt.home(link.path), link)
+        case nil:
+            return nil
+        }
+        return Thing(id: id, kind: .devCache, title: title, path: path, bytes: item.bytes, detail: detail, items: [item])
+    }
+
+    /// What a part is and how to remove it; nil leaves the entry out.
+    struct Part { var label: String; var reason: String; var restore: String? = nil }
+
+    /// A tool's folders of parts (JDKs, SDK components, virtual devices): one item per
+    /// subfolder from `partMin`, and one per entry that is a symlink. The index has no node
+    /// for a symlink, so the folder is listed once to find them.
+    static func toolParts(_ ctx: RecognizeContext, id: String, title: String, detail: String, folders: [String],
+                          part: (_ name: String, _ folder: String, _ node: NodeID?) -> Part?) -> Thing? {
+        let tree = ctx.tree
+        var items: [ReclaimItem] = []
+        var bytes: UInt64 = 0
+        var listed: [String] = []
+        for folder in folders {
+            let before = items.count
+            switch place(ctx, folder) {
+            case .link(let link)?:
+                items.append(linkItem(id + ":" + folder, Fmt.home(link.path), link))
+            case .folder(let n)?:
+                bytes += tree.size(n)
+                let children = tree.children(n)
+                for c in children where tree.isDir(c) && tree.size(c) >= partMin {
+                    let name = tree.name(c)
+                    guard let p = part(name, folder, c) else { continue }
+                    items.append(guide(id + ":" + folder + "/" + name, p.label, path: folder + "/" + name,
+                                       bytes: tree.size(c), reason: p.reason, restore: p.restore))
+                }
+                let names = entered(tree, n) ? (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] : []
+                let indexed = Set(children.map(tree.name))
+                for name in names.sorted() where !indexed.contains(name) {
+                    guard let link = symlink(folder + "/" + name), let p = part(name, folder, nil) else { continue }
+                    items.append(linkItem(id + ":" + link.path, p.label, link))
+                }
+            case nil:
+                break
+            }
+            if items.count > before { listed.append(folder) }
+        }
+        guard !items.isEmpty else { return nil }
+        return Thing(id: id, kind: .devCache, title: title, path: listed.count == 1 ? listed[0] : nil, bytes: bytes,
+                     detail: detail, items: items.sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.label < $1.label })
+    }
+
+    static func jdks(_ ctx: RecognizeContext, system: String) -> Thing? {
+        let byInstaller = L("用当初安装的方式卸载：Homebrew 装的用 `brew uninstall --cask`，安装包装的删掉这个文件夹（需要管理员密码）",
+                            "remove it the way it was installed: `brew uninstall --cask` for Homebrew, otherwise delete this folder (needs an administrator password)")
+        let byIDE = L("通常是 IntelliJ IDEA 等 IDE 下载的：先在 IDE 里移除（IDEA：Project Structure → SDKs），再删这个文件夹",
+                      "usually downloaded by an IDE such as IntelliJ IDEA: remove it there first (IDEA: Project Structure → SDKs), then delete this folder")
+        return toolParts(ctx, id: "devtool:jdk", title: "JDK",
+                         detail: L("装在这台 Mac 上的各个 JDK，`/usr/libexec/java_home -V` 可以列出它们。项目或 IDE 还指定着的版本别删",
+                                   "The JDKs installed on this Mac; `/usr/libexec/java_home -V` lists them. Keep the versions your projects or IDE still point to"),
+                         folders: [system, ctx.home + "/Library/Java/JavaVirtualMachines"]) { name, folder, _ in
+            Part(label: name, reason: folder == system ? byInstaller : byIDE)
+        }
+    }
+
+    static func androidSDK(_ ctx: RecognizeContext) -> Thing? {
+        let restore = L("在 SDK Manager 里重新安装", "install it again in SDK Manager")
+        return toolParts(ctx, id: "devtool:android-sdk", title: "Android SDK",
+                         detail: L("在 Android Studio 的 SDK Manager 里卸载不用的组件，或者用 `sdkmanager --uninstall`；以后需要时可以再装回来",
+                                   "Uninstall components you don't need in Android Studio's SDK Manager, or with `sdkmanager --uninstall`; they can be installed again when needed"),
+                         folders: [ctx.home + "/Library/Android/sdk"]) { name, _, _ in
+            Part(label: name, reason: sdkComponent(name), restore: restore)
+        }
+    }
+
+    static func sdkComponent(_ name: String) -> String {
+        switch name {
+        case "system-images": return L("模拟器用的系统镜像，每个 API 版本一份", "system images for the emulator, one per API level")
+        case "ndk", "ndk-bundle": return L("NDK，编译 C/C++ 代码用", "the NDK, for C and C++ code")
+        case "build-tools": return L("各个版本的构建工具", "build tools, one folder per version")
+        case "platforms": return L("各个 API 版本的平台", "platforms, one per API level")
+        case "emulator": return L("Android 模拟器程序", "the Android Emulator")
+        case "sources": return L("平台源码，调试时看的", "platform sources, read while debugging")
+        default: return L("SDK 组件", "SDK component")
+        }
+    }
+
+    static func androidDevices(_ ctx: RecognizeContext) -> Thing? {
+        toolParts(ctx, id: "devtool:avd", title: L("Android 虚拟设备", "Android virtual devices"),
+                  detail: L("在 Android Studio 的 Device Manager 里删除不用的虚拟设备，或者用 `avdmanager delete avd -n <名字>`。设备里装的应用和数据会跟着删掉，找不回来",
+                            "Delete virtual devices you don't use in Android Studio's Device Manager, or with `avdmanager delete avd -n <name>`. The apps and data inside a device go with it and can't be brought back"),
+                  folders: [ctx.home + "/.android/avd"]) { name, _, node in
+            guard name.hasSuffix(".avd") else { return nil }
+            let changed = node.flatMap(ctx.tree.newest)
+            return Part(label: String(name.dropLast(4)),
+                        reason: L("最后改动 \(Fmt.ago(changed, now: ctx.now))；里面装的应用和数据删了就没了",
+                                  "last changed \(Fmt.ago(changed, now: ctx.now)); its apps and data are gone once it is deleted"))
+        }
     }
 }

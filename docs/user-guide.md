@@ -136,7 +136,7 @@ Projects, Media, Dev caches, Models, Apps and App data share one layout:
   | --- | --- | --- |
   | rebuildable | Can be rebuilt or downloaded again | Deleted directly, or the tool's cleanup command runs |
   | to Trash | Your own files | Moved to the Trash |
-  | guide | Only the app that owns it can clean it | Nothing; instructions are shown |
+  | guide | Only the app that owns it can clean it | Nothing; the space it takes up and instructions are shown |
 
 - A **+** after a size (for example `565 MB+`) means part of the data is
   shared with other files through APFS clones or hard links, so the figure is
@@ -253,6 +253,26 @@ really is. The warnings say how much stays shared.
 `docker system prune` is never used, because it also deletes stopped
 containers and images you built locally. After Docker cleanup, the virtual
 machine's disk image on the Mac may shrink only later.
+
+**Developer tools (guidance only).** SDKs, emulators and dependency stores
+that other tools manage are listed with the space they take up and how to
+clean them in that tool. They are never ticked, have no Clean Up action and
+don't count toward what can be freed:
+
+| Tool | Where | Items | Clean it with |
+| --- | --- | --- | --- |
+| Gradle | `~/.gradle` | one item from 100 MB (caches, wrapper/dists and the rest together: the scan stores `~/.gradle` as one folder, like a project's `.gradle`) | `./gradlew --stop`, then delete `caches` or `wrapper/dists`; Gradle also cleans up on its own |
+| Maven | `~/.m2/repository` | one item from 100 MB | delete folders you don't need; artifacts put there only by `mvn install` can't be downloaded again |
+| JDK | `/Library/Java/JavaVirtualMachines`, `~/Library/Java/JavaVirtualMachines` | one per JDK from 50 MB | the way it was installed: `brew uninstall --cask`, or the IDE that downloaded it |
+| Android SDK | `~/Library/Android/sdk` | one per component (`system-images`, `ndk`, …) from 50 MB | Android Studio's SDK Manager, or `sdkmanager --uninstall` |
+| Android virtual devices | `~/.android/avd` | one per `.avd` from 50 MB | Android Studio's Device Manager, or `avdmanager delete avd -n <name>`; the apps and data inside a device go with it |
+
+Only these default locations are looked at: a custom `GRADLE_USER_HOME`,
+`ANDROID_HOME` or Maven `localRepository` is not. When one of these folders
+(or a folder above it, or a JDK, SDK component or device inside it) is a
+symlink, for example to keep it on an external disk, the item says where it
+points and shows no size: the scan doesn't follow symlinks, and SuckMyDisk
+never opens the target.
 
 ### Models
 
@@ -888,6 +908,11 @@ preferences.
   `profiles.ini`), and the **number of rows** in its history, cookie and form
   tables (opened read-only, without locking). Nothing is read out of those
   rows, and nothing about them is stored except the counts in the report.
+- For the developer tools under [Dev caches](#dev-caches): where a symlink
+  that stands in for one of their folders points, and the names in
+  `~/Library/Android/sdk`, `~/.android/avd` and the two
+  `JavaVirtualMachines` folders, to find such symlinks there. The target is
+  never opened.
 - Answers from tools it asks read-only questions: `uv cache dir`,
   `pnpm store path`, `xcrun simctl list devices`, `docker system df`,
   `tmutil listlocalsnapshots`, `git check-ignore` and `git ls-files`.

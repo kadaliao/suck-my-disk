@@ -113,7 +113,7 @@ SuckMyDisk 测量磁盘时只读文件的元数据。具体会打开哪些东西
   | --- | --- | --- |
   | 可再生 | 能重新构建或重新下载 | 直接删除，或运行工具的清理命令 |
   | 进废纸篓 | 你自己的文件 | 移到废纸篓 |
-  | 指引 | 只有它所属的 App 能清理 | 不做任何操作，只给出说明 |
+  | 指引 | 只有它所属的 App 能清理 | 不做任何操作，只显示占用和说明 |
 
 - 大小后面带 **+**（比如 `565 MB+`），表示有一部分数据通过 APFS 克隆或硬链接
   和别的文件共享，所以这只是下限。大的条目会在识别完成后换成精确数字。
@@ -204,6 +204,21 @@ TTS 配音和静帧。
 
 从不运行 `docker system prune`，因为它还会删掉停止的容器和你本地构建的镜像。
 Docker 清理之后，Mac 上的虚拟机磁盘镜像可能要过一会儿才会缩小。
+
+**开发工具（只给指引）。** 由别的工具管理的 SDK、模拟器和依赖仓库，只列出占了多少空间、
+在那个工具里怎么清。它们永远不勾选，没有清理操作，也不算进能腾出的空间：
+
+| 工具 | 位置 | 怎么列 | 去哪里清 |
+| --- | --- | --- | --- |
+| Gradle | `~/.gradle` | 100 MB 起，整个一项（caches、wrapper/dists 等合在一起：扫描时 `~/.gradle` 和项目里的 `.gradle` 一样存成一个整体） | 先 `./gradlew --stop`，再删 `caches` 或 `wrapper/dists`；Gradle 自己也会定期清理 |
+| Maven | `~/.m2/repository` | 100 MB 起，整个一项 | 删掉不用的目录；只靠 `mvn install` 放进来的制品删了就下载不回来 |
+| JDK | `/Library/Java/JavaVirtualMachines`、`~/Library/Java/JavaVirtualMachines` | 每个 JDK 一项，50 MB 起 | 用当初安装的方式：`brew uninstall --cask`，或者下载它的 IDE |
+| Android SDK | `~/Library/Android/sdk` | 每个组件一项（`system-images`、`ndk`……），50 MB 起 | Android Studio 的 SDK Manager，或 `sdkmanager --uninstall` |
+| Android 虚拟设备 | `~/.android/avd` | 每个 `.avd` 一项，50 MB 起 | Android Studio 的 Device Manager，或 `avdmanager delete avd -n <名字>`；设备里装的应用和数据会一起删掉 |
+
+只看这些默认位置：自定义的 `GRADLE_USER_HOME`、`ANDROID_HOME` 或 Maven 的 `localRepository` 不会识别。
+这些文件夹（或者它上面的某一层、里面的某个 JDK、SDK 组件或虚拟设备）是符号链接时，比如挪到了外接盘上，
+这一项会写明它指向哪里，不显示大小：扫描不跟进符号链接，SuckMyDisk 也不会打开链接指向的位置。
 
 ### 模型
 
@@ -689,6 +704,9 @@ App 和命令行都遵守这些规则，任何识别器都不能绕过。
   没有完全磁盘访问时受隐私保护的文件夹里的文件，都不生成封面；演示模式和截图模式下也不生成。
 - 为了[浏览器](#浏览器)：每个浏览器的用户资料列表（`Local State`、`profiles.ini`），以及浏览记录、Cookie
   和表单表里的**行数**（只读打开，不加锁）。不读这些行里的内容，除了报告里的条数，什么都不保存。
+- 为了[开发缓存](#开发缓存)里的开发工具：代替它们某个文件夹的符号链接指向哪里，以及
+  `~/Library/Android/sdk`、`~/.android/avd` 和两个 `JavaVirtualMachines` 文件夹里的名字，用来找出其中的符号链接。
+  链接指向的位置不会打开。
 - 向一些工具问的只读问题：`uv cache dir`、`pnpm store path`、
   `xcrun simctl list devices`、`docker system df`、`tmutil listlocalsnapshots`、
   `git check-ignore` 和 `git ls-files`。

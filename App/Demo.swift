@@ -324,6 +324,70 @@ private struct Builder {
                         reason: L("没有标签、也没有容器在用的旧镜像层", "untagged layers no container uses"),
                         preselected: true, warnings: [note]),
         ]))
+        devTools()
+    }
+
+    /// SDKs, emulators and JDKs: sizes and guidance only, never ticked.
+    mutating func devTools() {
+        func tool(_ id: String, _ label: String, _ path: String, _ size: Double, _ reason: String,
+                  restore: String? = nil) -> ReclaimItem {
+            ReclaimItem(id: id, label: label, path: path, bytes: gb(size), tier: .guide, action: .none,
+                        restore: restore, reason: reason, preselected: false)
+        }
+        let sdk = h + "/Library/Android/sdk"
+        let reinstall = L("在 SDK Manager 里重新安装", "install it again in SDK Manager")
+        func component(_ name: String, _ size: Double, _ reason: String) -> ReclaimItem {
+            tool("devtool:android-sdk:" + sdk + "/" + name, name, sdk + "/" + name, size, reason, restore: reinstall)
+        }
+        things.append(Thing(id: "devtool:android-sdk", kind: .devCache, title: "Android SDK", path: sdk, bytes: gb(21.4),
+                            detail: L("在 Android Studio 的 SDK Manager 里卸载不用的组件，或者用 `sdkmanager --uninstall`；以后需要时可以再装回来",
+                                      "Uninstall components you don't need in Android Studio's SDK Manager, or with `sdkmanager --uninstall`; they can be installed again when needed"),
+                            items: [
+            component("system-images", 14.2, L("模拟器用的系统镜像，每个 API 版本一份", "system images for the emulator, one per API level")),
+            component("ndk", 4.1, L("NDK，编译 C/C++ 代码用", "the NDK, for C and C++ code")),
+            component("emulator", 1.3, L("Android 模拟器程序", "the Android Emulator")),
+            component("platforms", 0.9, L("各个 API 版本的平台", "platforms, one per API level")),
+        ]))
+
+        let avd = h + "/.android/avd"
+        let moved = "/Volumes/Studio SSD/Android/avd/Tablet_API_33.avd"
+        things.append(Thing(id: "devtool:avd", kind: .devCache, title: L("Android 虚拟设备", "Android virtual devices"),
+                            path: avd, bytes: gb(9.8),
+                            detail: L("在 Android Studio 的 Device Manager 里删除不用的虚拟设备，或者用 `avdmanager delete avd -n <名字>`。设备里装的应用和数据会跟着删掉，找不回来",
+                                      "Delete virtual devices you don't use in Android Studio's Device Manager, or with `avdmanager delete avd -n <name>`. The apps and data inside a device go with it and can't be brought back"),
+                            items: [
+            tool("devtool:avd:" + avd + "/Pixel_8_API_35.avd", "Pixel_8_API_35", avd + "/Pixel_8_API_35.avd", 9.8,
+                 L("最后改动 \(Fmt.ago(ago(2)))；里面装的应用和数据删了就没了",
+                   "last changed \(Fmt.ago(ago(2))); its apps and data are gone once it is deleted")),
+            ReclaimItem(id: "devtool:avd:" + avd + "/Tablet_API_33.avd", label: "Tablet_API_33 → " + moved, path: nil,
+                        bytes: 0, tier: .guide, action: .none,
+                        reason: L("符号链接，数据在它指向的位置；扫描不跟进链接，这里不计大小",
+                                  "a symlink: the data is where it points, and the scan doesn't follow links, so no size is counted here"),
+                        preselected: false),
+        ]))
+
+        let gradle = h + "/.gradle"
+        things.append(Thing(id: "devtool:gradle", kind: .devCache, title: "Gradle", path: gradle, bytes: gb(6.7),
+                            detail: L("Gradle 会自己定期清掉不再用的部分。要手动清，先在项目里运行 `./gradlew --stop` 停掉守护进程，再删 caches 或 wrapper/dists",
+                                      "Gradle removes parts it no longer uses on its own. To clear it by hand, run `./gradlew --stop` in a project, then delete caches or wrapper/dists"),
+                            items: [
+            tool("devtool:gradle", L("Gradle 用户目录", "Gradle user home"), gradle, 6.7,
+                 L("依赖缓存（caches）、Wrapper 下载的各版本 Gradle（wrapper/dists）等",
+                   "the dependency cache (caches), Gradle versions the wrapper downloaded (wrapper/dists) and more"),
+                 restore: L("下次构建时重新下载，没网时构建会失败", "downloaded again on the next build; offline builds fail until then")),
+        ]))
+
+        // Downloaded by an IDE, so they sit in the home folder the demo index covers.
+        let jdks = h + "/Library/Java/JavaVirtualMachines"
+        let byIDE = L("通常是 IntelliJ IDEA 等 IDE 下载的：先在 IDE 里移除（IDEA：Project Structure → SDKs），再删这个文件夹",
+                      "usually downloaded by an IDE such as IntelliJ IDEA: remove it there first (IDEA: Project Structure → SDKs), then delete this folder")
+        func jdk(_ name: String, _ size: Double) -> ReclaimItem {
+            tool("devtool:jdk:" + jdks + "/" + name, name, jdks + "/" + name, size, byIDE)
+        }
+        things.append(Thing(id: "devtool:jdk", kind: .devCache, title: "JDK", path: jdks, bytes: gb(1.0),
+                            detail: L("装在这台 Mac 上的各个 JDK，`/usr/libexec/java_home -V` 可以列出它们。项目或 IDE 还指定着的版本别删",
+                                      "The JDKs installed on this Mac; `/usr/libexec/java_home -V` lists them. Keep the versions your projects or IDE still point to"),
+                            items: [jdk("temurin-21.0.5", 0.36), jdk("corretto-17.0.13", 0.33), jdk("zulu-11.0.25", 0.31)]))
     }
 
     // MARK: models

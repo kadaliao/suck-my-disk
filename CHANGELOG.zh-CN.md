@@ -6,6 +6,10 @@ SuckMyDisk 的所有重要变化都记在这里。格式参照 [Keep a Changelog
 
 ## [未发布]
 
+### 新增
+
+- **「开发缓存」里能看到开发工具占了多少空间（只给指引）**：Gradle（`~/.gradle`）、Maven（`~/.m2/repository`）、`/Library/Java/JavaVirtualMachines` 和 `~/Library/Java/JavaVirtualMachines` 下的每个 JDK、Android SDK 的每个组件和每台 Android 虚拟设备。每一项都写明在对应工具里怎么清（SDK Manager、Device Manager、`brew uninstall --cask`……），不能勾选，也不算进能腾出的空间。用符号链接挪到别处的文件夹（比如放在外接盘上的 SDK）会写明指向哪里，不显示大小。只给指引的条目现在在 App 里也显示大小，和 `smd things` 一致（[#13](https://github.com/kadaliao/suck-my-disk/issues/13)）。
+
 ## [0.11.1] - 2026-12-15
 
 需要 macOS 15 或更高版本，支持 Apple 芯片和 Intel。已用 Developer ID 签名并通过 Apple 公证。从 0.11.0 升级会沿用现有索引，无需全盘重扫。
