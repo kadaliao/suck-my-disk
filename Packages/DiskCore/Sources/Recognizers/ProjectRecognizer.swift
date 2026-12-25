@@ -20,6 +20,7 @@ public enum ProjectRecognizer {
     static let smallCacheNames: Set<String> = ["__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache"]
     static let jsBuildCaches: Set<String> = [".next", ".nuxt", ".turbo", ".svelte-kit", ".parcel-cache", ".angular"]
     static let genericOutputs: Set<String> = ["build", "dist", "out"]
+    static let dotnetOutputs: Set<String> = ["bin", "obj"]
 
     struct Artifact {
         var node: NodeID
@@ -98,8 +99,12 @@ public enum ProjectRecognizer {
         let allPaths = Set(projects.values.map(\.path))
         var things: [Thing] = []
         var venvs: [VenvRef] = []
-        for p in projects.values {
+        for var p in projects.values {
             guard !p.artifacts.isEmpty || !p.smallCaches.isEmpty else { continue }
+            // A `bin` git hasn't vouched for may hold the person's own scripts: a change there is work on the project.
+            for a in p.artifacts where dotnetOutputs.contains(a.kind) && gitResults[a.node].map({ $0.ignored && !$0.tracked }) != true {
+                bumpSource(&p, tree.node(a.node).pointee.t_newest)
+            }
             var activity = ctx.activity.lastActivity(forProject: p.path, allProjects: allPaths)
             if p.newestSource > 0 {
                 let d = Date(timeIntervalSince1970: TimeInterval(p.newestSource))
@@ -126,8 +131,10 @@ public enum ProjectRecognizer {
                 if item.estimate < 1_000_000 {
                     item.preselected = false
                     if n.t_shared > 0 {
-                        item.warnings.append(L("数据几乎都和别处共享（如 pnpm store），单删腾不出空间",
-                                               "nearly all data is shared (e.g. with the pnpm store); deleting this alone frees nothing"))
+                        // `dotnet build` clones package files into bin.
+                        let other = dotnetOutputs.contains(a.kind) ? L("NuGet 全局包", "NuGet's global packages") : L("pnpm store", "the pnpm store")
+                        item.warnings.append(L("数据几乎都和别处共享（如 \(other)），单删腾不出空间",
+                                               "nearly all data is shared (e.g. with \(other)); deleting this alone frees nothing"))
                     }
                 }
                 if a.needsGitCheck && !a.strong { continue }   // not a build output after all
@@ -251,6 +258,14 @@ public enum ProjectRecognizer {
             a.needsGitCheck = true
             return a
         }
+        if dotnetOutputs.contains(name), pm & SM_M_DOTNET != 0,
+           tree.node(owner.node).pointee.markers & SM_M_GIT != 0 {
+            // People keep their own scripts and tools in a `bin` too, so git has to vouch for it as above.
+            if subtreeHasMedia(tree, i) { return nil }
+            var a = Artifact(node: i, kind: name, restore: "dotnet build", strong: false)
+            a.needsGitCheck = true
+            return a
+        }
         return nil
     }
 
@@ -304,6 +319,8 @@ public enum ProjectRecognizer {
         case ".build": return L("SwiftPM 编译产物", "SwiftPM build output")
         case ".gradle": return L("Gradle 缓存", "Gradle cache")
         case ".dart_tool": return L("Dart/Flutter 工具缓存", "Dart/Flutter tool cache")
+        case "bin": return L(".NET 编译输出，被 git 忽略", ".NET build output ignored by git")
+        case "obj": return L(".NET 编译中间文件，被 git 忽略", ".NET intermediate build files ignored by git")
         default:
             if jsBuildCaches.contains(kind) { return L("前端构建缓存", "front-end build cache") }
             return L("构建输出，被 git 忽略", "build output ignored by git")

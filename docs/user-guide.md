@@ -170,6 +170,7 @@ Inside each project SuckMyDisk looks for build output and dependencies:
 | `.build` | next to `Package.swift` | `swift build` |
 | `.gradle` | Gradle project | `./gradlew build` |
 | `.dart_tool` | next to `pubspec.yaml` | `flutter pub get` |
+| `bin`, `obj` | next to a `.csproj`, `.fsproj` or `.vbproj`, in a git repository; git ignores the folder, tracks nothing in it, and it holds no video or audio | `dotnet build` |
 | `build`, `dist`, `out` | git ignores the folder, git tracks nothing in it, and it holds no video or audio | `npm run build` for JS projects |
 | `__pycache__`, `.mypy_cache`, `.pytest_cache`, `.ruff_cache` | anywhere in the project; listed together as "Python caches" | rebuilt automatically |
 
@@ -182,6 +183,9 @@ An artifact is **preselected** only if the project is asleep, the evidence is
 strong (for example a lockfile exists, so a reinstall gives the same
 versions), and nothing in it changed in the last 7 days. Active projects are
 listed too, unticked, so you can still free their space by hand.
+
+A .NET program run from its `bin` folder may keep data there, such as a test
+database or logs: it goes with the folder, so copy it out first if you need it.
 
 Source code and `.git` are never touched. `smd wake` shows the commands to
 bring a project's dependencies back.
@@ -220,6 +224,8 @@ often hold paid text-to-speech audio and stills next to the frames.
 | npx | delete the packages npx installed in `~/.npm/_npx`, one row per package; skips any a running program uses (MCP servers often run this way) and any installed in the last 7 days | yes |
 | pnpm store | `pnpm store prune` (packages no project uses) | yes |
 | bun | `bun pm cache rm` (from a project of the app's own, re-checked just before it runs), or delete `~/.bun/install/cache` when bun is not installed; guidance only when the cache moved elsewhere | when the whole cache has been quiet for 7 days and no program is using it |
+| NuGet | `dotnet nuget locals global-packages --clear`: every package in `~/.nuget/packages` | no (projects need them to build: they must be restored online first, and packages gone from a private or local feed can't be brought back) |
+| | `dotnet nuget locals http-cache --clear`: the download cache in `~/.local/share/NuGet/http-cache` | when the whole cache has been quiet for 7 days and no program is using it |
 | Yarn | `yarn cache clean` | yes |
 | pip | delete `~/Library/Caches/pip` | yes |
 | Homebrew | `brew cleanup --prune=all -s` | yes |
@@ -242,6 +248,15 @@ version (no verified folder recorded) is skipped too: scan again. With
 `$BUN_INSTALL`, `$XDG_CACHE_HOME` or a bunfig `cache` pointing elsewhere, the
 item only says how to clear it by hand and is never ticked. Caches under 50 MB
 are not listed.
+
+NuGet's two folders get the same checks: `dotnet nuget locals … --list` must
+name the folder the item lists, both when it is listed and right before it is
+cleared. With `NUGET_PACKAGES`, `XDG_DATA_HOME` or your user `nuget.config`
+pointing elsewhere, the item is guidance only, and the other folder is not
+listed. `dotnet nuget locals all` is never used, because it also clears folders
+that are not in the list. SuckMyDisk runs `dotnet` with its telemetry off.
+`dotnet build` may clone package files into `bin`; what is shared that way is not
+counted in what clearing the packages frees.
 
 **Why uv has three options.** uv installs packages into each `.venv` as APFS
 clones of its cache. Clones share data blocks, so clearing the cache alone
@@ -914,7 +929,8 @@ preferences.
   `JavaVirtualMachines` folders, to find such symlinks there. The target is
   never opened.
 - Answers from tools it asks read-only questions: `uv cache dir`,
-  `pnpm store path`, `xcrun simctl list devices`, `docker system df`,
+  `pnpm store path`, `dotnet nuget locals … --list`,
+  `xcrun simctl list devices`, `docker system df`,
   `tmutil listlocalsnapshots`, `git check-ignore` and `git ls-files`.
 
 ## Uninstalling

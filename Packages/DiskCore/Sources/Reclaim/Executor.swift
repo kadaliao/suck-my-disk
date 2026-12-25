@@ -39,9 +39,9 @@ public final class Executor {
     /// Environment for `.command` actions and for asking a tool where its cache is now.
     /// Empty inherits the app's own, which is what it identified with.
     let commandEnv: [String: String]
-    /// Asks a tool where it would clean from a project. Tests inject a fixture tool so a
-    /// broken guard cannot reach the host's cache.
-    let commandResolver: (String, [String: String]) -> String?
+    /// Stands in for asking the item's tool where it would clean (`CommandTarget.current`).
+    /// Tests inject a fixture tool so a broken guard cannot reach the host's cache.
+    let commandResolver: ((String, [String: String]) -> String?)?
     /// Whether a tool can be run now. A plan that deletes a cache because its tool was
     /// missing must not run once the tool is there. Tests inject the answer.
     let toolInstalled: (String) -> Bool
@@ -73,9 +73,7 @@ public final class Executor {
         self.store = store
         self.toolInstalled = toolInstalled ?? { Shell.which($0) != nil }
         self.commandEnv = commandEnv
-        self.commandResolver = commandResolver ?? { project, env in
-            DevCacheRecognizer.bunCacheDir(project: project, env: env)
-        }
+        self.commandResolver = commandResolver
         self.commandRunner = commandRunner ?? { argv, cwd, env, cancel in
             Shell.run(argv, cwd: cwd, timeout: 3600, stream: true, env: env, isCancelled: cancel)
         }
@@ -414,7 +412,9 @@ public final class Executor {
             log("  $ " + argv.joined(separator: " "))
             // If a uv starts after the check above, give up on its lock in 30 s rather than 5 minutes.
             var env = commandEnv
-            if Self.lockingTools.contains((argv[0] as NSString).lastPathComponent) { env["UV_LOCK_TIMEOUT"] = "30" }
+            let tool = (argv[0] as NSString).lastPathComponent
+            if Self.lockingTools.contains(tool) { env["UV_LOCK_TIMEOUT"] = "30" }
+            if tool == "dotnet" { env.merge(DevCacheRecognizer.dotnetEnv) { given, _ in given } }
             let r = commandRunner(argv, cwd, env, isCancelled)
             if !r.ok, isCancelled() { return halt() }
             return r.ok ? nil : "exit \(r.status): \(r.stderr.suffix(400).trimmingCharacters(in: .whitespacesAndNewlines))"

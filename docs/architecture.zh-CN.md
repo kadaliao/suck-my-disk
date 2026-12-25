@@ -67,7 +67,7 @@ ActivityIndex ──────────────────────
 - **树**是一个扁平的 `sm_node` 数组。0 号节点是虚拟的根，它的子节点是各个扫描起点；子节点的下标总是比父节点大。每个节点存自己的值（已分配字节、共享字节、逻辑大小、最新 mtime、图片 / 视频 / 音频 / 模型字节数、标记位），遍历结束后再填上整棵子树的合计（`t_alloc`、`t_shared`、`t_newest` 等）。
 - **小文件不单独成节点。** 小于大文件阈值（1 MiB）的文件只计入所在目录自己的合计，只有大文件才有自己的节点。这样五百万个文件的磁盘，节点数也能控制住。
 - **折叠。** 常见的依赖和缓存目录（`node_modules`、`.git`、`.venv`、`__pycache__`、`.next`、`.build`、`Pods`、`_cacache` 等）照样会遍历，但只存成一个带 `SM_F_COLLAPSED` 的节点。`DerivedData` 的子目录也这样折叠。包（`.app`、`.framework`、`.photoslibrary` 等）是带 `SM_F_PACKAGE` 的叶子节点。
-- **标记位。** 读目录时，遇到常见的文件名就在这个目录上打一个标记位：`.git`、`package.json`、`pyproject.toml`、各种锁文件、`pyvenv.cfg`、`CACHEDIR.TAG`、视频文件等。识别器看这些标记位干活，不用再读一遍目录。
+- **标记位。** 读目录时，遇到常见的文件名就在这个目录上打一个标记位：`.git`、`package.json`、`pyproject.toml`、各种锁文件、`pyvenv.cfg`、`CACHEDIR.TAG`、.NET 项目文件、视频文件等。识别器看这些标记位干活，不用再读一遍目录。
 - **不进入的地方：** 其他卷（`SM_F_MOUNTPOINT`）、iCloud 占位文件（`SM_F_DATALESS`）、读不了的目录（`SM_F_DENIED`），以及跳过列表里的目录（见[隐私](#隐私)）。
 - **数据卷。** 扫描从 `/System/Volumes/Data` 开始。`Firmlinks` 根据 `/usr/share/firmlinks`，在数据卷路径和用户看到的路径（`/Users/…`）之间互相转换。
 
@@ -81,7 +81,7 @@ APFS 克隆和硬链接会共享数据块。扫描器把这类文件标成 `SM_F
 
 ### 索引文件
 
-`ScanTree.save` 把树写到 `~/Library/Application Support/SuckMyDisk/index-<volume-uuid>.bin`。文件开头是一个魔数字符串（`fastscan.c` 里的 `SNAP_MAGIC`，目前是 `SMDIDX03`）和节点大小。**只要节点布局或文件格式变了，就改 `SNAP_MAGIC`**：旧文件会被拒绝，下次启动做一次全盘扫描，而不是读错。别忘了在更新日志里写一句。
+`ScanTree.save` 把树写到 `~/Library/Application Support/SuckMyDisk/index-<volume-uuid>.bin`。文件开头是一个魔数字符串（`fastscan.c` 里的 `SNAP_MAGIC`，目前是 `SMDIDX04`）和节点大小。**只要节点布局或文件格式变了，就改 `SNAP_MAGIC`**：旧文件会被拒绝，下次启动做一次全盘扫描，而不是读错。别忘了在更新日志里写一句。
 
 ## 实时更新（`LiveIndex`）
 
@@ -119,7 +119,7 @@ App 关了一段时间再打开，追上改动大约要 0.3–1 秒；持续跟�
 `Recognize.all` 从树生成一份 `Report`：
 
 1. `ActivityIndex` 收集「上次在这里干活是什么时候」的信号：Claude Code 和 pi 的会话目录、Codex 会话的工作目录、fish 和 zsh 历史里的 `cd` 命令，以及 Spotlight 的上次使用日期。
-2. `ProjectRecognizer` 遍历一遍树，找出项目（git 仓库或有清单文件的目录）和它们的产物。只有大到值得列出的通用目录（`build`、`dist`、`out`）才会并行跑 `git check-ignore` / `git ls-files`。最后决定哪些项预选。
+2. `ProjectRecognizer` 遍历一遍树，找出项目（git 仓库或有清单文件的目录）和它们的产物。只有大到值得列出的通用目录（`build`、`dist`、`out`，以及 .NET 项目文件旁边的 `bin` / `obj`）才会并行跑 `git check-ignore` / `git ls-files`。最后决定哪些项预选。单有 .NET 项目文件不算一个项目：它不在 `manifestMask` 里，渲染帧和大文件识别器也在用这个掩码。
 3. `FrameSequenceRecognizer` 找出图片很多的目录，读几张图片的头信息，再在附近找一个帧数相同的视频（视频轨的时长 × 帧率，相差不超过 3 帧或 0.5%）。从帧往上找时，跳过别的项目（有 git 仓库或清单文件的文件夹）和装着别组帧的文件夹；帧数一样时选最新的视频。
 4. 其余交给 `DevCacheRecognizer`、`ModelRecognizer`、`AppDataRecognizer` 和 `SystemRecognizer`。
 5. `AppRecognizer` 根据 `Info.plist` 列出 `/Applications` 和 `~/Applications`（以及下一层）里的应用，再到 `~/Library` 里认它们的文件夹：按 bundle id、按在它后面接着的名字（`….ShipIt`、扩展的 id；归装着的应用里 id 最长的那个），在 Application Support、Caches 和 Logs 里还按和应用完全相同的名字（太通用或两个应用同名的除外）。文件夹来自树，所以受隐私保护的目录永远不会被读；小文件（偏好设置、Cookie、启动代理）来自目录列表。每个应用是一个 `.app` 类的 `Thing`，带一个「卸载」项（`yours`，由一串 `.trash` 组成的 `compound`，应用本身排第一）；缓存合计到 1 MB 时再带一个「缓存」项（`regenerable`，`.deleteAll`）。两项都带着 `app`。应用排在报告最后，这样 `smd things` 给其他东西的编号不会变。
@@ -140,7 +140,7 @@ App 关了一段时间再打开，追上改动大约要 0.3–1 秒；持续跟�
 
 ## 执行（`Reclaim`）
 
-`Executor` 一项一项地执行。每一项动手之前，对它要碰的每个路径都检查一遍：`Guards.isDenied`、路径还在且不是符号链接、git 没有跟踪里面的任何文件（拿不准就当作有）、没有正在运行的程序的命令行提到它（用 `ps` 查，同样拿不准就不删），。条目最近有没有改过不在这里查：那只决定识别器默认勾不勾（`Guards.recentChange`），所以列表里不会出现勾得上却清不掉的东西。跑 uv 的命令前还会确认没有 uv 在运行，因为 uv 会等缓存的锁；同时设上 `UV_LOCK_TIMEOUT`，防止这期间正好又起了一个。受系统完整性保护（`SF_RESTRICTED`）的东西一律不碰。
+`Executor` 一项一项地执行。每一项动手之前，对它要碰的每个路径都检查一遍：`Guards.isDenied`、路径还在且不是符号链接、git 没有跟踪里面的任何文件（拿不准就当作有）、没有正在运行的程序的命令行提到它（用 `ps` 查，同样拿不准就不删），。条目最近有没有改过不在这里查：那只决定识别器默认勾不勾（`Guards.recentChange`），所以列表里不会出现勾得上却清不掉的东西。跑 uv 的命令前还会确认没有 uv 在运行，因为 uv 会等缓存的锁；同时设上 `UV_LOCK_TIMEOUT`，防止这期间正好又起了一个。带 `target` 的条目（`CommandTarget`：bun 和 NuGet 的缓存）会再问一次对应的工具现在会清哪里，不再是列出的那个文件夹就跳过。受系统完整性保护（`SF_RESTRICTED`）的东西一律不碰。
 
 带 `app` 的条目还要多查几样：应用还装着，而且没打开（`Guards.mainProgram(ofApp:in:)`：它的 `CFBundleExecutable` 没在运行，按 `/<Name>.app/Contents/` 也能认出被 macOS 挪到别处运行的副本）。从它里面运行的其他程序（`Guards.programs(inApp:in:)`）是它留在后台的东西：守护进程、辅助程序，没人能手动退出。只清缓存的条目遇到它们就跳过；要移走应用的条目会先停掉它们：`AppServices.stop` 卸下程序在应用里面的 launchd 代理（`launchctl bootout gui/<uid>/<label>`），再结束这个用户自己在里面的进程，先 SIGTERM，3 秒后 SIGKILL。别的用户的进程（root 的守护进程，`ps` 给出 uid）留给助手：没有助手就跳过，并写明该打开哪个设置；有助手时这个应用只由助手来移，不找访达，否则守护进程会在废纸篓里接着跑。识别之后消失的文件夹会从动作里去掉，而不是让整项失败（`Executor.existing`）。
 
@@ -210,7 +210,7 @@ App 和命令行里所有给用户看的文字，都通过 `Fmt.swift` 里的 `L
 
 - `ScannerTests`：克隆和硬链接的计数、折叠和标记位、快照的保存与读回、合成树、firmlinks。
 - `AccountingTests`：同时释放 uv 缓存和 `.venv`。
-- `RecognizerTests`：项目产物和恢复命令、活跃项目不预选、外接磁盘上的项目（不含盘上的点文件夹）、帧只和自己的视频配对、npx 的包、渲染帧序列和相机连拍的区分、方块图只能把列出的条目加入清理。
+- `RecognizerTests`：项目产物和恢复命令、活跃项目不预选、.NET 产物要有项目文件并且 git 能作证才列出、bun 和 NuGet 的缓存只在目录和列表一致时才清、外接磁盘上的项目（不含盘上的点文件夹）、帧只和自己的视频配对、npx 的包、渲染帧序列和相机连拍的区分、方块图只能把列出的条目加入清理。
 - `AppTests`：列出哪些应用、哪个文件夹归哪个应用（后缀、带团队 ID 的群组容器、厂商文件夹和通用名字不算）、Homebrew 和系统组件的警告、正在运行的应用不动（被挪到别处运行的副本也算）、应用已经不在时如实报告、公共文件夹受保护。
 - `PrivilegedTests`：以普通用户身份在临时文件夹里检验助手的规则：哪些路径算「应用程序」文件夹里的应用、该拒绝的都拒绝（非管理员、打开着的应用、SuckMyDisk 自己、不属于调用者的废纸篓）、后台程序会被停掉且它的 launchd 任务跟着应用进废纸篓、两边都不跟随符号链接、不覆盖废纸篓里已有的东西、执行器只为自己移不动的应用去找助手，以及只有卸载时才停应用的后台程序。
 - `LargeFileTests`：只列别处没列出的（点文件夹、折叠的依赖、git 跟踪的文件、别的条目和保险库分块都不算）、拆成几片的模型按一个文件夹算、安装包认出对应的应用。

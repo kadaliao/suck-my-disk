@@ -64,9 +64,9 @@ back.
 
 | Section | Examples | What happens when you clean it |
 | --- | --- | --- |
-| Projects | `node_modules`, `.venv`, `target`, `.build`, `.next`, `dist` in git-ignored folders | Deleted; source and git stay. A restore command (`pnpm install`, `uv sync`, `cargo build`…) is recorded. |
+| Projects | `node_modules`, `.venv`, `target`, `.build`, `.next`, `dist`, .NET `bin` / `obj` in git-ignored folders | Deleted; source and git stay. A restore command (`pnpm install`, `uv sync`, `cargo build`…) is recorded. |
 | Media | Rendered frame folders (`00001.png`…) | Deleted only when the matching final video is found; otherwise moved to the Trash. |
-| Dev caches | uv, npm, pnpm, bun, Yarn, pip, Homebrew, Cargo, Xcode DerivedData, iOS Simulators, Docker build cache | The tool's own cleanup command when there is one (`uv cache prune`, `brew cleanup`…), otherwise deleted. |
+| Dev caches | uv, npm, pnpm, bun, Yarn, pip, Homebrew, Cargo, NuGet, Xcode DerivedData, iOS Simulators, Docker build cache | The tool's own cleanup command when there is one (`uv cache prune`, `brew cleanup`…), otherwise deleted. |
 | Models | Ollama, Hugging Face, ModelScope, LM Studio | `ollama rm`, `hf cache rm`, or Trash. Nothing preselected. |
 | Large files | Installers, disk images and VMs, videos, archives, model weights, apps outside Applications, that no other section lists | Moved to the Trash. Nothing preselected; files git tracks are left out. |
 | Apps | Every app in Applications, with its folders in `~/Library` (Application Support, Caches, Containers, Preferences…) | **Uninstall**: the app and its data go to the Trash. **Caches**: caches, logs and window state are deleted; the app and your data stay. Nothing preselected; skipped while the app runs. |
@@ -171,7 +171,7 @@ The [user guide](docs/user-guide.md) walks through every screen and command.
   back; other components an app installed for every user (`/Library`,
   privileged helpers) are not touched.
 - Tools with their own cleanup command (uv, npm, pnpm, bun, Yarn, Homebrew,
-  `simctl`, Docker) are run instead of deleting their folders, because the
+  NuGet, `simctl`, Docker) are run instead of deleting their folders, because the
   tool knows what is still in use. `docker system prune` is never used.
 - Browser history and cookies are erased only when you tick them, only while
   the browser is closed, in one transaction per database. Passwords,

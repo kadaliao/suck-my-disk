@@ -53,6 +53,7 @@ public enum DevCacheRecognizer {
                 }
             }
         }
+        if let t = nuget(ctx) { things.append(t) }
         if let t = npx(ctx) { things.append(t) }
         if let t = simulators(ctx) { things.append(t) }
         if let t = derivedData(ctx) { things.append(t) }
@@ -103,12 +104,38 @@ public enum DevCacheRecognizer {
         URL(fileURLWithPath: a).resolvingSymlinksInPath().path == URL(fileURLWithPath: b).resolvingSymlinksInPath().path
     }
 
-    /// Newest change anywhere in the cache, from the index. A deep file rewritten this
-    /// morning leaves the cache root's own mtime days old, so the root alone says nothing.
-    /// Only mtime is used: ctime changes whenever an attribute is touched (even by ageing a
-    /// fixture), so it cannot say whether somebody was working in the cache.
-    static func bunCacheChanged(_ node: NodeID, in tree: ScanTree) -> Date? {
-        tree.newest(node)
+    /// Why a cache can't be ticked by default, or nil when there is evidence that nobody
+    /// needs it now: a known change time, older than the quiet period, and no program using it.
+    ///
+    /// The change time is the newest anywhere in the cache, from the index. A deep file
+    /// rewritten this morning leaves the cache root's own mtime days old, so the root alone
+    /// says nothing. Only mtime is used: ctime changes whenever an attribute is touched (even
+    /// by ageing a fixture), so it cannot say whether somebody was working in the cache.
+    static func notIdle(_ ctx: RecognizeContext, _ node: NodeID, path: String, programs: [Guards.Program]?) -> String? {
+        let changed = ctx.tree.newest(node)
+        if let changed, ctx.now.timeIntervalSince(changed) < Guards.quietPeriod { return Guards.recentNote(changed: changed) }
+        guard let programs else {
+            return L("没法确认有没有程序在用，先不勾", "can't tell whether a program is using it, so it stays unticked")
+        }
+        let real = CommandTarget.canonical(path)
+        if let p = Guards.program(using: path, in: programs)
+            ?? (real != path ? Guards.program(using: real, in: programs) : nil) {
+            return L("\(p.summary)（PID \(p.pid)）正在用", "in use by \(p.summary) (PID \(p.pid))")
+        }
+        return changed == nil ? L("没有修改时间的证据，先不勾", "no evidence of when it last changed, so it stays unticked") : nil
+    }
+
+    /// Data a cache shares with projects (hard links or clones) comes back only when those go
+    /// too: count what is not shared as the estimate. The scan cannot say who holds the other
+    /// side, so the note calls it a lower bound rather than a promise.
+    static func countShared(_ item: inout ReclaimItem, _ node: NodeID, in tree: ScanTree) -> String? {
+        let own = tree.node(node).pointee.t_alloc
+        guard own < item.bytes else { return nil }
+        let shared = Fmt.bytes(item.bytes - own)
+        item.estimate = own
+        item.estimateIsLowerBound = true
+        return L("这是保守下界：其中 \(shared) 与别处共享（硬链接或克隆），扫描看不出另一份引用在哪、会不会一起删，这部分能否腾出不确认",
+                 "a conservative lower bound: \(shared) is shared with something else (hard links or clones); the scan can't tell where the other reference is or whether it goes too, so this part may not come back")
     }
 
     static func bun(_ ctx: RecognizeContext, installed: Bool? = nil, project: String? = nil,
@@ -164,39 +191,13 @@ public enum DevCacheRecognizer {
                                + L("；bun 没装的话，直接删掉这个文件夹也可以", "; with bun gone, deleting this folder is fine too"),
                                preselected: false)
         }
-        // Hard links to projects (bun links cached files into node_modules) free data only
-        // when those go too: count what is not shared as the estimate. The scan cannot say
-        // who holds the other side, so say it is a lower bound rather than a promise.
-        let own = ctx.tree.node(node).pointee.t_alloc
-        if own < bytes {
-            item.estimate = own
-            item.estimateIsLowerBound = true
-            warnings.append(L("这是保守下界：其中 \(Fmt.bytes(bytes - own)) 与别处共享（硬链接或克隆），扫描看不出另一份引用在哪、会不会一起删，这部分能否腾出不确认",
-                              "a conservative lower bound: \(Fmt.bytes(bytes - own)) is shared with something else (hard links or clones); the scan can't tell where the other reference is or whether it goes too, so this part may not come back"))
-        }
+        if let note = countShared(&item, node, in: ctx.tree) { warnings.append(note) }
         // Fresh or busy caches are what people are still using; the executor skips a running
         // user, but the item must not be in the default plan either. A guiding item is never
-        // ticked, and neither is one whose running processes can't be listed.
-        let changed = bunCacheChanged(node, in: ctx.tree)
-        // Tick only on evidence: a known change time, older than the quiet period, somewhere
-        // in the cache, and no program using it. Anything unknown stays unticked.
-        let programs = running?() ?? (running == nil ? Guards.runningPrograms() : nil)
-        if item.tier == .guide {
-            // Nothing to run: no default plan would do anything with it.
-        } else if let changed, ctx.now.timeIntervalSince(changed) < Guards.quietPeriod {
-            warnings.append(Guards.recentNote(changed: changed))
-        } else if let programs {
-            let real = CommandTarget.canonical(path)
-            if let p = Guards.program(using: path, in: programs)
-                ?? (real != path ? Guards.program(using: real, in: programs) : nil) {
-                warnings.append(L("\(p.summary)（PID \(p.pid)）正在用", "in use by \(p.summary) (PID \(p.pid))"))
-            } else if changed == nil {
-                warnings.append(L("没有修改时间的证据，先不勾", "no evidence of when it last changed, so it stays unticked"))
-            } else {
-                item.preselected = true
-            }
-        } else {
-            warnings.append(L("没法确认有没有程序在用，先不勾", "can't tell whether a program is using it, so it stays unticked"))
+        // ticked: no default plan would do anything with it.
+        if item.tier != .guide {
+            let programs = running?() ?? (running == nil ? Guards.runningPrograms() : nil)
+            if let why = notIdle(ctx, node, path: path, programs: programs) { warnings.append(why) } else { item.preselected = true }
         }
         item.warnings = warnings
         return Thing(id: "cache:bun", kind: .devCache, title: title, path: path, bytes: bytes, items: [item])
@@ -283,6 +284,91 @@ public enum DevCacheRecognizer {
               "clearing alone frees \(Fmt.bytes($0.total)); \(Fmt.bytes($0.trapped)) is shared with venvs")
         }
         return Thing(id: "cache:uv", kind: .devCache, title: "uv cache", path: dir, bytes: bytes, detail: detail, items: items)
+    }
+
+    // MARK: NuGet
+
+    /// Keeps `dotnet` to what it is asked: no telemetry, no welcome text, no developer
+    /// certificate added to the keychain on a new SDK's first run, output in English.
+    public static let dotnetEnv = ["DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1",
+                                   "DOTNET_GENERATE_ASPNET_CERTIFICATE": "false", "DOTNET_CLI_UI_LANGUAGE": "en"]
+
+    /// Where NuGet says one of its folders is, which is what `--clear` clears, whatever
+    /// $NUGET_PACKAGES, $XDG_DATA_HOME or the person's nuget.config say. Both run in "/", so no
+    /// project's nuget.config or global.json has a say.
+    static func nugetDir(_ cache: String, env: [String: String] = [:]) -> String? {
+        let r = Shell.run(["dotnet", "nuget", "locals", cache, "--list"], cwd: "/", timeout: 10,
+                          env: dotnetEnv.merging(env) { _, given in given })
+        return r.ok ? nugetDir(cache, in: r.stdout) : nil
+    }
+
+    /// The folder in `global-packages: /Users/me/.nuget/packages/`; older SDKs start the line with `info : `.
+    static func nugetDir(_ cache: String, in output: String) -> String? {
+        for line in output.split(whereSeparator: \.isNewline) {
+            guard let r = line.range(of: cache + ": ") else { continue }
+            let path = line[r.upperBound...].trimmingCharacters(in: .whitespaces)
+            if path.hasPrefix("/") { return (path as NSString).standardizingPath }
+        }
+        return nil
+    }
+
+    /// NuGet's packages and its download cache, one item each. Never `locals all`, which also
+    /// clears folders that are not listed here.
+    static func nuget(_ ctx: RecognizeContext, installed: Bool? = nil,
+                      cacheDir: (String) -> String? = { DevCacheRecognizer.nugetDir($0) },
+                      running: () -> [Guards.Program]? = Guards.runningPrograms) -> Thing? {
+        let folders = [("global-packages", ctx.home + "/.nuget/packages"),
+                       ("http-cache", ctx.home + "/.local/share/NuGet/http-cache")]
+        let found = folders.compactMap { cache, path -> (cache: String, path: String, node: NodeID)? in
+            guard !ctx.isOffLimits(path), let node = ctx.tree.find(path), ctx.tree.isDir(node),
+                  ctx.tree.size(node) >= 50_000_000 else { return nil }
+            return (cache, path, node)
+        }
+        guard !found.isEmpty else { return nil }
+        let hasDotnet = installed ?? (Shell.which("dotnet") != nil)
+        let programs = running()
+        let items = found.map { f -> ReclaimItem in
+            var item = nugetItem(f.cache, path: f.path, bytes: ctx.tree.size(f.node), hasDotnet: hasDotnet, cacheDir: cacheDir)
+            if let note = countShared(&item, f.node, in: ctx.tree) { item.warnings.append(note) }
+            guard item.tier != .guide else { return item }
+            if let why = notIdle(ctx, f.node, path: f.path, programs: programs) { item.warnings.append(why) }
+            else { item.preselected = f.cache == "http-cache" }
+            return item
+        }
+        return Thing(id: "cache:nuget", kind: .devCache, title: "NuGet", path: items.count == 1 ? items[0].path : nil,
+                     bytes: items.reduce(0) { $0 + $1.bytes }, items: items)
+    }
+
+    static func nugetItem(_ cache: String, path: String, bytes: UInt64, hasDotnet: Bool,
+                          cacheDir: (String) -> String?) -> ReclaimItem {
+        let packages = cache == "global-packages"
+        let label = packages ? L("NuGet 全局包", "NuGet global packages") : L("NuGet 下载缓存", "NuGet download cache")
+        let argv = ["dotnet", "nuget", "locals", cache, "--clear"]
+        let warnings = packages ? [L("所有项目共用：清掉后要联网重新还原，离线没法构建；私有源或本地源上已经没有的包找不回来",
+                                     "shared by all projects: they must be restored online before they build again, and packages gone from a private or local feed can't be brought back")] : []
+        let now = hasDotnet ? cacheDir(cache) : nil
+        if hasDotnet, now.map({ samePath($0, path) }) != true {
+            // The command would clear another folder than the one listed, so only say what is known.
+            let command = argv.joined(separator: " ")
+            return ReclaimItem(id: "nuget:" + cache, label: label, path: path, bytes: bytes, tier: .guide, action: .none,
+                               reason: now.map {
+                                   L("NuGet 现在用的是 \(Fmt.home($0))，不是这里，App 不去猜。确认没有项目还在用，可以自己删掉这个文件夹；`\(command)` 清的是现在用的那个",
+                                     "NuGet now uses \(Fmt.home($0)), not this folder, and the app won't guess. Delete this folder yourself once no project uses it; `\(command)` clears the one in use")
+                               } ?? L("没能向 dotnet 问到它会清哪个目录（可能只装了运行时，没装 SDK），App 不去猜。装好 SDK 后重新扫描，就能在这里清",
+                                      "dotnet didn't say which folder it would clear (maybe only the runtime is installed, not the SDK), and the app won't guess. With the SDK installed, scan again to clear it here"),
+                               preselected: false, warnings: warnings)
+        }
+        let real = CommandTarget.canonical(path), folder = FolderID.of(path)
+        return ReclaimItem(
+            id: "nuget:" + cache, label: label, path: path, bytes: bytes, tier: .regenerable,
+            action: hasDotnet ? .command(argv: argv, cwd: "/") : .delete(path: path),
+            restore: packages ? L("在各项目里运行 dotnet restore", "run dotnet restore in each project")
+                              : L("下次还原包时会重新下载", "downloaded again on the next restore"),
+            reason: packages ? L("各项目还原下来的 NuGet 包，每个用过的版本一份", "NuGet packages your projects restored, one copy per version ever used")
+                             : L("NuGet 下载缓存，需要时会重新下载", "NuGet download cache, re-downloaded on demand"),
+            preselected: false, warnings: warnings,
+            target: hasDotnet ? .nugetCache(cache: cache, path: path, real: real, folder: folder)
+                              : .nugetCacheDelete(path: path, real: real, folder: folder))
     }
 
     // MARK: npx

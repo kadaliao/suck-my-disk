@@ -54,6 +54,7 @@
 #define SM_M_CMAKE           0x00800000u
 #define SM_M_BLEND           0x01000000u
 #define SM_M_VIDEO_FILE      0x02000000u // at least one video file directly inside
+#define SM_M_DOTNET          0x04000000u // a .csproj, .fsproj or .vbproj file directly inside
 
 typedef struct sm_node {
     uint32_t parent;

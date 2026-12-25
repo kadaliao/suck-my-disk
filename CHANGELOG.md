@@ -8,6 +8,12 @@ All notable changes to SuckMyDisk. The format follows
 
 ## [Unreleased]
 
+The index format changed, so the first launch after upgrading does one full scan.
+
+### Added
+
+- **.NET build output and NuGet caches** ([#15](https://github.com/kadaliao/suck-my-disk/issues/15)). In Projects, `bin` and `obj` next to a `.csproj`, `.fsproj` or `.vbproj` are listed when the project is in a git repository, git ignores the folder and tracks nothing in it; `dotnet build` brings them back. In Dev caches, NuGet's global packages (`~/.nuget/packages`) and download cache are cleared with `dotnet nuget locals … --clear`, only when dotnet names the same folder the list shows; without dotnet installed the folder is deleted. The global packages are never preselected: every project needs them to build, and packages gone from a private feed can't be downloaded again.
+
 ## [0.12.0] - 2026-12-22
 
 Requires macOS 15 or later on Apple silicon or Intel. Signed with Developer ID and notarized by Apple. Upgrading from 0.11.1 keeps your existing index and needs no full scan.
