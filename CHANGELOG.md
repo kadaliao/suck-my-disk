@@ -8,7 +8,9 @@ All notable changes to SuckMyDisk. The format follows
 
 ## [Unreleased]
 
-The index format changed, so the first launch after upgrading does one full scan.
+## [0.13.0] - 2026-12-26
+
+Requires macOS 15 or later on Apple silicon or Intel. Signed with Developer ID and notarized by Apple. The index format changed, so the first launch after upgrading does one full scan.
 
 ### Added
 
@@ -500,7 +502,8 @@ Developer ID and notarized.
   `smd reclaim` (dry run by default), `smd hibernate`, `smd wake`,
   `smd journal`.
 
-[Unreleased]: https://github.com/kadaliao/suck-my-disk/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/kadaliao/suck-my-disk/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/kadaliao/suck-my-disk/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/kadaliao/suck-my-disk/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/kadaliao/suck-my-disk/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/kadaliao/suck-my-disk/compare/v0.10.2...v0.11.0
