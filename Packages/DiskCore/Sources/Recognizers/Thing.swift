@@ -69,14 +69,29 @@ public enum CommandTarget: Codable, Sendable, Equatable {
     /// No bun to run: the folder itself is deleted. It must still be that directory, and
     /// bun must still be missing.
     case bunCacheDelete(path: String, real: String?, folder: FolderID? = nil)
+    /// `dotnet nuget locals <cache> --list` must still name `path`, whose real path was `real`.
+    case nugetCache(cache: String, path: String, real: String?, folder: FolderID? = nil)
+    /// No dotnet to run: the folder itself is deleted, and dotnet must still be missing.
+    case nugetCacheDelete(path: String, real: String?, folder: FolderID? = nil)
+
+    /// The tool that decides where the cache is.
+    var tool: String {
+        switch self {
+        case .bunCache, .bunCacheDelete: return "bun"
+        case .nugetCache, .nugetCacheDelete: return "dotnet"
+        }
+    }
 
     /// The folder the command would clear now, asked the same way the recognizer asked.
+    /// `resolver` stands in for the tool; it is given bun's project or NuGet's cache name.
     public func current(env: [String: String] = [:],
                         resolver: ((String, [String: String]) -> String?)? = nil) -> String? {
         switch self {
         case .bunCache(let project, _, _, _):
             return (resolver ?? { p, e in DevCacheRecognizer.bunCacheDir(project: p, env: e) })(project, env)
-        case .bunCacheDelete:
+        case .nugetCache(let cache, _, _, _):
+            return (resolver ?? { c, e in DevCacheRecognizer.nugetDir(c, env: e) })(cache, env)
+        case .bunCacheDelete, .nugetCacheDelete:
             return nil
         }
     }
@@ -95,21 +110,21 @@ public enum CommandTarget: Codable, Sendable, Equatable {
     /// The folder the action must still clear before it runs.
     public var path: String {
         switch self {
-        case .bunCache(_, let path, _, _): return path
-        case .bunCacheDelete(let path, _, _): return path
+        case .bunCache(_, let path, _, _), .nugetCache(_, let path, _, _): return path
+        case .bunCacheDelete(let path, _, _), .nugetCacheDelete(let path, _, _): return path
         }
     }
 
     /// Why the action must not run now, or nil when it still clears the planned folder.
-    /// `installed` says whether a tool can be run now; it decides whether the no-bun delete
-    /// is still the right action.
+    /// `installed` says whether a tool can be run now; it decides whether deleting the folder
+    /// because the tool was missing is still the right action.
     public func mismatch(env: [String: String] = [:],
                          resolver: ((String, [String: String]) -> String?)? = nil,
                          installed: ((String) -> Bool)? = nil) -> String? {
         switch self {
-        case .bunCache(let project, let path, let real, let folder):
-            let manifest = project + "/package.json"
-            guard FileManager.default.fileExists(atPath: manifest) else {
+        case .bunCache(_, let path, let real, let folder), .nugetCache(_, let path, let real, let folder):
+            if case .bunCache(let project, _, _, _) = self,
+               !FileManager.default.fileExists(atPath: project + "/package.json") {
                 return L("准备用的项目 \(Fmt.home(project)) 不见了，没有清理",
                          "the project it would run in (\(Fmt.home(project))) is gone; nothing was removed")
             }
@@ -122,13 +137,13 @@ public enum CommandTarget: Codable, Sendable, Equatable {
                          "\(Fmt.home(path)) is not a folder (or is gone); nothing was removed")
             }
             guard let now = current(env: env, resolver: resolver) else {
-                return L("没法确认 bun 现在会清哪个目录，没有清理",
-                         "can't tell which folder bun would clear now; nothing was removed")
+                return L("没法确认 \(tool) 现在会清哪个目录，没有清理",
+                         "can't tell which folder \(tool) would clear now; nothing was removed")
             }
             let nowReal = Self.canonical(now)
             guard nowReal == planned else {
-                return L("bun 现在清的是 \(Fmt.home(now))，不是 \(Fmt.home(path))，没有清理",
-                         "bun now clears \(Fmt.home(now)), not \(Fmt.home(path)); nothing was removed")
+                return L("\(tool) 现在清的是 \(Fmt.home(now))，不是 \(Fmt.home(path))，没有清理",
+                         "\(tool) now clears \(Fmt.home(now)), not \(Fmt.home(path)); nothing was removed")
             }
             // The listed folder itself may have been moved or turned into a symlink since.
             guard Self.canonical(path) == planned else {
@@ -137,17 +152,17 @@ public enum CommandTarget: Codable, Sendable, Equatable {
             }
             if let why = Self.replaced(path, folder, done: L("没有清理", "nothing was removed")) { return why }
             return nil
-        case .bunCacheDelete(let path, let real, let folder):
+        case .bunCacheDelete(let path, let real, let folder), .nugetCacheDelete(let path, let real, let folder):
             guard let planned = real else {
                 return L("这份列表记不得当初确认的目标，重新扫描后再清理",
                          "this list doesn't record the folder it verified; scan again before cleaning")
             }
-            // The plan deletes the folder only because bun was missing. If bun can run now
+            // The plan deletes the folder only because the tool was missing. If it can run now
             // (installed since, or this run sees another PATH), its own command is the right
             // way, and that needs a fresh scan to verify where it clears.
-            if (installed ?? { Shell.which($0) != nil })("bun") {
-                return L("bun 现在可以用了，应该用它自己的命令清理，重新扫描后再清理",
-                         "bun is available now, so its own command should clear the cache; scan again before cleaning")
+            if (installed ?? { Shell.which($0) != nil })(tool) {
+                return L("\(tool) 现在可以用了，应该用它自己的命令清理，重新扫描后再清理",
+                         "\(tool) is available now, so its own command should clear the cache; scan again before cleaning")
             }
             // Refuse anything that is no longer that directory: a symlink, a plain file, or
             // a folder reached through a parent that was redirected since the preview.

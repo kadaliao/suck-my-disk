@@ -13,7 +13,7 @@ public enum Shell {
         let env = ProcessInfo.processInfo.environment["PATH"] ?? ""
         let home = NSHomeDirectory()
         let extra = ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.cargo/bin",
-                     "\(home)/.bun/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+                     "\(home)/.bun/bin", "/usr/local/share/dotnet", "\(home)/.dotnet", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         var seen = Set<String>()
         return (env.split(separator: ":").map(String.init) + extra).filter { !$0.isEmpty && seen.insert($0).inserted }
     }

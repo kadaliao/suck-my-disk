@@ -400,6 +400,7 @@ static const char *const IMG_EXT[] = {"jpg", "jpeg", "png", "webp", "tif", "tiff
 static const char *const VID_EXT[] = {"mp4", "mov", "mkv", "webm", "avi", "m4v", "mxf", "prores", NULL};
 static const char *const AUD_EXT[] = {"wav", "mp3", "m4a", "aac", "flac", "aif", "aiff", "ogg", "caf", NULL};
 static const char *const MODEL_EXT[] = {"gguf", "safetensors", "ckpt", "pt", "pth", "onnx", "mlmodel", "npz", "h5", NULL};
+static const char *const DOTNET_EXT[] = {"csproj", "fsproj", "vbproj", NULL};
 static const char *const PKG_EXT[] = {"app", "framework", "bundle", "plugin", "appex", "xpc", "kext", "xcarchive",
                                       "dsym", "photoslibrary", "musiclibrary", "imovielibrary", "fcpbundle",
                                       "tvlibrary", "logicx", "xcframework", "sparsebundle", "lrdata", "docarchive",
@@ -682,6 +683,7 @@ static void read_dir(sm_scanner *s, worker *w, char *buf, int fd, bool collapsed
                 else if (ext_in(ext, el, AUD_EXT)) a.aud_bytes += alloc;
                 else if (ext_in(ext, el, MODEL_EXT)) a.model_bytes += alloc;
                 else if (!collapsed && el == 5 && strncasecmp(ext, "blend", 5) == 0) markers |= SM_M_BLEND;
+                else if (!collapsed && ext_in(ext, el, DOTNET_EXT)) markers |= SM_M_DOTNET;
             }
 
             if (!collapsed && alloc >= big_threshold) {
@@ -1026,7 +1028,7 @@ sm_tree *sm_scanner_run_ex(sm_scanner *s, const char *const *roots, const uint32
 
 // ---------------------------------------------------------------- snapshots
 
-#define SNAP_MAGIC "SMDIDX03"
+#define SNAP_MAGIC "SMDIDX04"
 
 typedef struct {
     char magic[8];

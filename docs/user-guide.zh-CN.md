@@ -142,6 +142,7 @@ SuckMyDisk 测量磁盘时只读文件的元数据。具体会打开哪些东西
 | `.build` | 旁边有 `Package.swift` | `swift build` |
 | `.gradle` | Gradle 项目 | `./gradlew build` |
 | `.dart_tool` | 旁边有 `pubspec.yaml` | `flutter pub get` |
+| `bin`、`obj` | 旁边有 `.csproj`、`.fsproj` 或 `.vbproj`，在 git 仓库里；git 忽略了这个文件夹、里面没有 git 跟踪的文件、也没有视频或音频 | `dotnet build` |
 | `build`、`dist`、`out` | git 忽略了这个文件夹、里面没有 git 跟踪的文件、也没有视频或音频 | JS 项目用 `npm run build` |
 | `__pycache__`、`.mypy_cache`、`.pytest_cache`、`.ruff_cache` | 项目里任何位置；合在一起显示为「Python 缓存」 | 运行时自动重建 |
 
@@ -152,6 +153,9 @@ Spotlight 的上次使用时间，以及项目里文件的修改时间。
 一个产物要同时满足三个条件才会**预选**：项目在沉睡；证据充分（比如有锁文件，
 重装后版本不变）；里面的东西 7 天内没有改动。活跃的项目也会列出来，只是不勾，
 你仍然可以手动腾出它们的空间。
+
+直接在 `bin` 里运行的 .NET 程序，可能会把数据（比如测试数据库、日志）也写在那里：
+它们会跟着文件夹一起删掉，要留的先拷出来。
 
 源码和 `.git` 永远不碰。`smd wake` 会给出把项目依赖装回来的命令。
 
@@ -185,6 +189,8 @@ TTS 配音和静帧。
 | npx | 删除 npx 装在 `~/.npm/_npx` 里的包，每个包一行；正在运行的程序在用的（MCP 服务器常这样运行）和 7 天内装的不动 | 是 |
 | pnpm store | `pnpm store prune`（没有项目在用的包） | 是 |
 | bun | `bun pm cache rm`（在 App 自己的项目里运行，执行前会再确认一次目标）；bun 没装时删除 `~/.bun/install/cache`；缓存位置被改到别处时只给指引 | 整个缓存 7 天内没变过、且没有程序在用时 |
+| NuGet | `dotnet nuget locals global-packages --clear`：`~/.nuget/packages` 里的所有包 | 否（项目编译要用：清掉后得先联网重新还原，私有源或本地源上已经没有的包找不回来） |
+| | `dotnet nuget locals http-cache --clear`：`~/.local/share/NuGet/http-cache` 里的下载缓存 | 整个缓存 7 天内没变过、且没有程序在用时 |
 | Yarn | `yarn cache clean` | 是 |
 | pip | 删除 `~/Library/Caches/pip` | 是 |
 | Homebrew | `brew cleanup --prune=all -s` | 是 |
@@ -196,6 +202,8 @@ TTS 配音和静帧。
 | Docker / OrbStack | `docker builder prune -f`、`docker image prune -f`（悬空镜像） | 是 |
 
 工具没装的话，就直接删它的文件夹。bun 的 `pm cache rm` 只能在项目目录里运行，所以 App 自带一个小项目给它用，并且先问 `bun pm cache`：只有命令要清的目录和列出的目录一致时才运行；真正清理前，执行器会用同一个项目、同一份环境再问一次 bun，并且会记下当时确认的规范路径，以及这个目录的设备号和 inode，父目录后来被换成符号链接、或者同一位置换成了另一个目录，都会跳过。bun 没装时的删除也做同样的检查；执行时 bun 已经能用了，也会跳过并提示重新扫描。旧版本保存的列表没有记录这个路径，也会跳过：重新扫描即可。`$BUN_INSTALL`、`$XDG_CACHE_HOME` 或 bunfig 的 `cache` 把缓存指到别处时，这一项只告诉你怎么手动清，而且永不预选。小于 50 MB 的缓存不列出。
+
+NuGet 的两个文件夹也做同样的检查：列出时和真正清理前，都要 `dotnet nuget locals … --list` 指出的正是列出的那个文件夹。`NUGET_PACKAGES`、`XDG_DATA_HOME` 或你的用户级 `nuget.config` 把它指到别处时，这一项只给指引，别处的那个文件夹也不列出。从不运行 `dotnet nuget locals all`，因为它还会清掉没列出来的文件夹。SuckMyDisk 运行 `dotnet` 时会关掉它的遥测。`dotnet build` 可能把包里的文件克隆进 `bin`，这样共享的部分不算进清掉包能腾出的空间。
 
 **为什么 uv 有三个选项。** uv 往每个 `.venv` 里装包时，用的是从缓存 APFS 克隆出来的文件。
 克隆文件共享数据块，所以单清缓存，只能腾出没有 `.venv` 在用的那部分；单删 `.venv`，
@@ -707,7 +715,7 @@ App 和命令行都遵守这些规则，任何识别器都不能绕过。
 - 为了[开发缓存](#开发缓存)里的开发工具：代替它们某个文件夹的符号链接指向哪里，以及
   `~/Library/Android/sdk`、`~/.android/avd` 和两个 `JavaVirtualMachines` 文件夹里的名字，用来找出其中的符号链接。
   链接指向的位置不会打开。
-- 向一些工具问的只读问题：`uv cache dir`、`pnpm store path`、
+- 向一些工具问的只读问题：`uv cache dir`、`pnpm store path`、`dotnet nuget locals … --list`、
   `xcrun simctl list devices`、`docker system df`、`tmutil listlocalsnapshots`、
   `git check-ignore` 和 `git ls-files`。
 

@@ -84,8 +84,8 @@ information for many entries per system call.
   `.photoslibrary`, …) are leaves with `SM_F_PACKAGE`.
 - **Markers.** While reading a directory, well-known names set bits on it:
   `.git`, `package.json`, `pyproject.toml`, lockfiles, `pyvenv.cfg`,
-  `CACHEDIR.TAG`, video files and so on. Recognizers work from these bits
-  instead of reading directories again.
+  `CACHEDIR.TAG`, .NET project files, video files and so on. Recognizers
+  work from these bits instead of reading directories again.
 - **Not entered:** other volumes (`SM_F_MOUNTPOINT`), iCloud placeholders
   (`SM_F_DATALESS`), unreadable folders (`SM_F_DENIED`) and the folders in
   the skip list (see [Privacy](#privacy)).
@@ -118,7 +118,7 @@ uses it to replace lower-bound estimates for large shared items.
 `ScanTree.save` writes the tree to
 `~/Library/Application Support/SuckMyDisk/index-<volume-uuid>.bin`. The file
 starts with a magic string (`SNAP_MAGIC` in `fastscan.c`, currently
-`SMDIDX03`) and the node size. **Change `SNAP_MAGIC` whenever the node layout
+`SMDIDX04`) and the node size. **Change `SNAP_MAGIC` whenever the node layout
 or file format changes**: older files are then rejected and the next launch
 does one full scan instead of misreading them. Mention it in the changelog.
 
@@ -207,8 +207,10 @@ them.
    and zsh history, and Spotlight last-used dates.
 2. `ProjectRecognizer` walks the tree once, finds projects (git or a manifest)
    and their artifacts, runs `git check-ignore` / `git ls-files` in parallel
-   only for generic folders (`build`, `dist`, `out`) big enough to list, and
-   decides which items are preselected.
+   only for generic folders (`build`, `dist`, `out`, and `bin` / `obj` next to
+   a .NET project file) big enough to list, and decides which items are
+   preselected. A .NET project file alone doesn't make a folder a project: it
+   is not in `manifestMask`, which the frame and large-file recognizers share.
 3. `FrameSequenceRecognizer` finds folders with many images, reads a few image
    headers, and looks for a nearby video with the same number of frames (its
    video track's duration × frame rate, within 3 frames or 0.5%). Going up
@@ -284,8 +286,10 @@ item changed is not checked here: that only decides what the recognizers tick
 by default (`Guards.recentChange`), so nothing is listed that can be ticked
 but not cleaned. For uv's commands it also checks
 that no uv is running, since uv would wait on its cache lock, and sets
-`UV_LOCK_TIMEOUT` in case one starts meanwhile. It also refuses anything System
-Integrity Protection guards (`SF_RESTRICTED`).
+`UV_LOCK_TIMEOUT` in case one starts meanwhile. An item with a `target`
+(`CommandTarget`: bun's and NuGet's caches) has its tool asked again where it
+would clear, and is skipped unless that is still the very folder listed. It
+also refuses anything System Integrity Protection guards (`SF_RESTRICTED`).
 
 Items with an `app` get more: the app must still be installed and not open
 (`Guards.mainProgram(ofApp:in:)`: its `CFBundleExecutable` is not running, a
@@ -483,9 +487,11 @@ fixtures built in temporary folders:
   round trip, synthetic trees, firmlinks.
 - `AccountingTests`: freeing a uv cache and a `.venv` together.
 - `RecognizerTests`: project artifacts and restore commands, active projects
-  not preselected, projects on an external disk (not in its dot folders),
-  frames matching only their own video, npx packages, frame sequences versus
-  camera bursts, the map adding only listed items to Clean Up.
+  not preselected, .NET outputs only with a project file and git's word, bun's
+  and NuGet's caches cleared only where the list says, projects on an external
+  disk (not in its dot folders), frames matching only their own video, npx
+  packages, frame sequences versus camera bursts, the map adding only listed
+  items to Clean Up.
 - `AppTests`: which apps are listed, which folders belong to which app
   (suffixes, team-id group containers, vendor folders and generic names left
   out), Homebrew and system-component warnings, running apps left alone

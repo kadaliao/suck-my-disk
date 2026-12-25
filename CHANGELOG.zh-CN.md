@@ -6,6 +6,12 @@ SuckMyDisk 的所有重要变化都记在这里。格式参照 [Keep a Changelog
 
 ## [未发布]
 
+索引格式变了，所以升级后第一次启动会做一次全盘扫描。
+
+### 新增
+
+- **.NET 的编译输出和 NuGet 缓存**（[#15](https://github.com/kadaliao/suck-my-disk/issues/15)）。「项目」里会列出 `.csproj`、`.fsproj`、`.vbproj` 旁边的 `bin` 和 `obj`，条件是项目在 git 仓库里、git 忽略了这个文件夹、里面也没有 git 跟踪的文件；用 `dotnet build` 就能重新生成。「开发缓存」里会列出 NuGet 的全局包（`~/.nuget/packages`）和下载缓存，用 `dotnet nuget locals … --clear` 清，而且只在 dotnet 指出的目录和列出的一致时才清；没装 dotnet 就直接删文件夹。全局包永不预选：所有项目编译都要用它，私有源上已经下架的包也下载不回来。
+
 ## [0.12.0] - 2026-12-22
 
 需要 macOS 15 或更高版本，支持 Apple 芯片和 Intel。已用 Developer ID 签名并通过 Apple 公证。从 0.11.1 升级会沿用现有索引，无需全盘重扫。

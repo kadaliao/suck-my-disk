@@ -172,6 +172,18 @@ final class Fixture {
         #expect(t.node(nm).pointee.t_files == 31)
     }
 
+    @Test func dotnetProjectFilesAreMarked() throws {
+        let f = try Fixture()
+        try f.file("cs/App.csproj", text: "<Project/>")
+        try f.file("fs/Lib.fsproj", text: "<Project/>")
+        try f.file("vb/Old.VBPROJ", text: "<Project/>")
+        try f.file("sln/All.sln", text: "")
+        try f.file("folder/Not.csproj/readme.txt", text: "a folder, not a project file")
+        let t = f.scan()
+        for dir in ["cs", "fs", "vb"] { #expect(t.has(try #require(t.find(f.path(dir))), marker: SM_M_DOTNET), "\(dir)") }
+        for dir in ["sln", "folder"] { #expect(!t.has(try #require(t.find(f.path(dir))), marker: SM_M_DOTNET), "\(dir)") }
+    }
+
     @Test func snapshotRoundTrip() throws {
         let f = try Fixture()
         try f.file("x/y/z.bin", mb: 2)
@@ -268,6 +280,77 @@ final class Fixture {
         let (things, _) = ProjectRecognizer.recognize(context(f.scan()))
         let anyPre = things.first?.items.contains { $0.preselected } ?? false
         #expect(!anyPre)
+    }
+
+    func gitRepo(_ f: Fixture, _ rel: String, ignoring patterns: String) throws {
+        try f.file(rel + "/.gitignore", text: patterns)
+        #expect(Shell.run(["git", "init", "-q", f.path(rel)]).ok)
+    }
+
+    /// `bin` is a common name for a folder of one's own scripts: only a .NET project file next
+    /// to it, git ignoring it and git tracking nothing in it together make it a build output.
+    @Test func dotnetOutputsNeedAProjectFileAndGit() throws {
+        let f = try Fixture()
+        try gitRepo(f, "repo", ignoring: "bin/\nobj/\n")
+        try f.file("repo/src/App/App.csproj", text: "<Project/>")
+        try f.file("repo/src/App/bin/Debug/net10.0/App.dll", mb: 21)
+        try f.file("repo/src/App/obj/Debug/net10.0/App.dll", mb: 2)
+        try f.file("repo/tools/bin/mytool", mb: 2)                     // no project file next to it
+        try f.file("repo/src/Tracked/Tracked.fsproj", text: "<Project/>")
+        try f.file("repo/src/Tracked/bin/vendor.dll", mb: 2)           // git tracks a file in it
+        #expect(Shell.run(["git", "-C", f.path("repo"), "add", "-f", "src/Tracked/bin/vendor.dll"]).ok)
+        try f.file("repo/src/Game/Game.csproj", text: "<Project/>")
+        try f.file("repo/src/Game/bin/intro.mp4", mb: 2)               // holds a video
+        try gitRepo(f, "unignored", ignoring: "*.log\n")
+        try f.file("unignored/Lib.vbproj", text: "<Project/>")
+        try f.file("unignored/bin/Lib.dll", mb: 21)
+        try f.file("plain/Plain.csproj", text: "<Project/>")           // not in a git repository
+        try f.file("plain/bin/Plain.dll", mb: 21)
+        f.age(days: 120)
+        let (things, _) = ProjectRecognizer.recognize(context(f.scan()))
+        #expect(things.map(\.path) == [f.path("repo")])
+        let items = try #require(things.first).items
+        #expect(items.map(\.path) == [f.path("repo/src/App/bin"), f.path("repo/src/App/obj")])
+        for i in items {
+            #expect(i.action == .delete(path: i.path!))
+            #expect(i.tier == .regenerable)
+            #expect(i.restore == "dotnet build")
+            #expect(i.reason.contains(".NET"))
+            #expect(i.preselected)
+        }
+    }
+
+    /// Scripts git tracks in a `bin` next to a project file are the person's work: editing one
+    /// keeps the project awake, though the folder is too small for git to be asked about it.
+    @Test func editingTrackedScriptsInBinKeepsTheProjectAwake() throws {
+        let f = try Fixture()
+        try gitRepo(f, "repo", ignoring: "node_modules/\n")
+        try f.file("repo/App.csproj", text: "<Project/>")
+        try f.file("repo/bin/deploy.sh", text: "echo")
+        try f.file("repo/package.json", text: "{}")
+        try f.file("repo/package-lock.json", text: "{}")
+        try f.file("repo/node_modules/x/big.bin", mb: 21)
+        f.age(days: 120)
+        #expect(ProjectRecognizer.recognize(context(f.scan())).things.first?.items.map(\.preselected) == [true])
+        try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: f.path("repo/bin/deploy.sh"))
+        #expect(ProjectRecognizer.recognize(context(f.scan())).things.first?.items.map(\.preselected) == [false])
+    }
+
+    /// The project sleeps, but one of its outputs was written today; and an active project.
+    @Test func recentDotnetOutputsAreNotPreselected() throws {
+        let f = try Fixture()
+        try gitRepo(f, "repo", ignoring: "bin/\nobj/\n")
+        try f.file("repo/App.csproj", text: "<Project/>")
+        try f.file("repo/bin/App.dll", mb: 21)
+        try f.file("repo/obj/App.dll", mb: 2)
+        #expect(ProjectRecognizer.recognize(context(f.scan())).things.first?.items.map(\.preselected) == [false, false])
+        f.age(days: 120)
+        let bin = f.path("repo/bin/App.dll")
+        try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: bin)
+        let items = try #require(ProjectRecognizer.recognize(context(f.scan())).things.first).items
+        #expect(items.map(\.label) == ["bin", "obj"])
+        #expect(items.map(\.preselected) == [false, true])
+        #expect(items[0].warnings.count == 1)
     }
 
     /// An external disk: projects anywhere on it, but not in its top-level dot folders
@@ -997,6 +1080,178 @@ final class Fixture {
         c.allowAnyPath = true
         let item = try #require(DevCacheRecognizer.bun(c, installed: false, running: { [] })?.items[0])
         #expect(item.preselected)
+    }
+
+    // MARK: NuGet
+
+    /// A home with NuGet's two folders. The index is made up (their sizes, last changed `days`
+    /// ago); on disk they hold one small file each, which is all the executor's checks need.
+    func nugetHome(_ f: Fixture, packages: UInt64 = 60_000_000, http: UInt64 = 60_000_000,
+                   days: Double = 30) throws -> (context: RecognizeContext, packages: String, http: String) {
+        let dirs = (f.path("home/.nuget/packages"), f.path("home/.local/share/NuGet/http-cache"))
+        try f.file("home/.nuget/packages/serilog/4.0.0/serilog.nuspec", text: "x")
+        try f.file("home/.local/share/NuGet/http-cache/abc$ps_api.nuget.org/list.dat", text: "x")
+        let tree = try #require(ScanTree.synthetic(root: f.path("home"), folders: [dirs.0: packages, dirs.1: http],
+                                                   modified: Date().addingTimeInterval(-days * 86400)))
+        var c = RecognizeContext(tree: tree, activity: ActivityIndex(), home: f.path("home"))
+        c.allowAnyPath = true
+        return (c, dirs.0, dirs.1)
+    }
+
+    func nugetExecutor(_ tool: FakeTool, installed: Bool = true) -> Executor {
+        Executor(store: nil, log: { _ in }, note: nil, isCancelled: { false }, elevate: nil,
+                 confirmForceQuit: nil, agentFolders: [], commandResolver: tool.resolver,
+                 commandRunner: tool.runner, toolInstalled: { $0 == "dotnet" && installed })
+    }
+
+    /// Each folder has its own command. Only the download cache is ticked: projects need the
+    /// packages to build, and some can't be downloaded again.
+    @Test func nugetFoldersUseDotnetsOwnCommands() throws {
+        let f = try Fixture()
+        let (c, packages, http) = try nugetHome(f)
+        let t = try #require(DevCacheRecognizer.nuget(c, installed: true, cacheDir: { $0 == "http-cache" ? http : packages },
+                                                      running: { [] }))
+        #expect(t.id == "cache:nuget")
+        #expect(t.items.map(\.id) == ["nuget:global-packages", "nuget:http-cache"])
+        #expect(t.items.map(\.path) == [packages, http])
+        for (item, cache) in zip(t.items, ["global-packages", "http-cache"]) {
+            #expect(item.action == .command(argv: ["dotnet", "nuget", "locals", cache, "--clear"], cwd: "/"))
+            #expect(item.target == .nugetCache(cache: cache, path: item.path!, real: CommandTarget.canonical(item.path!),
+                                               folder: FolderID.of(item.path!)))
+            #expect(item.tier == .regenerable)
+            #expect(item.restore != nil)
+        }
+        #expect(t.items.map(\.preselected) == [false, true])
+        #expect(!t.items[0].warnings.isEmpty)
+        #expect(t.items[1].warnings.isEmpty)
+    }
+
+    @Test func nugetDownloadCacheIsTickedOnlyWhenQuietAndUnused() throws {
+        let f = try Fixture()
+        let (c, packages, http) = try nugetHome(f)
+        func item(_ c: RecognizeContext, running: @escaping () -> [Guards.Program]?) throws -> ReclaimItem {
+            try #require(DevCacheRecognizer.nuget(c, installed: true, cacheDir: { $0 == "http-cache" ? http : packages },
+                                                  running: running)?.items.last)
+        }
+        #expect(try item(c, running: { [] }).preselected)
+        for running in [nil, [Guards.Program(pid: 7, command: "dotnet " + http + "/x")]] as [[Guards.Program]?] {
+            let i = try item(c, running: { running })
+            #expect(!i.preselected)
+            #expect(i.warnings.count == 1)
+        }
+        let fresh = try item(try nugetHome(f, days: 2).context, running: { [] })
+        #expect(!fresh.preselected)
+        #expect(fresh.warnings.count == 1)
+    }
+
+    /// $NUGET_PACKAGES or nuget.config moved the packages, or dotnet can't say where they are:
+    /// the command would clear a folder that isn't the one listed.
+    @Test func nugetOnlyGuidesWhenTheFolderIsElsewhere() throws {
+        let f = try Fixture()
+        let (c, _, http) = try nugetHome(f)
+        let items = try #require(DevCacheRecognizer.nuget(c, installed: true, cacheDir: { $0 == "http-cache" ? nil : f.path("moved") },
+                                                          running: { [] })).items
+        #expect(items.count == 2)
+        for i in items {
+            #expect(i.tier == .guide)
+            #expect(i.action == .none)
+            #expect(!i.preselected)
+        }
+        #expect(items[0].reason.contains("moved"))
+        #expect(items[1].path == http)
+    }
+
+    @Test func nugetSkipsSmallAndOffLimitsFolders() throws {
+        let f = try Fixture()
+        var (c, _, http) = try nugetHome(f, packages: 5_000_000)
+        func paths(_ c: RecognizeContext) -> [String?]? {
+            DevCacheRecognizer.nuget(c, installed: false, running: { [] })?.items.map(\.path)
+        }
+        #expect(paths(c) == [http])
+        c.offLimits = [f.path("home/.local")]
+        #expect(paths(c) == nil)
+    }
+
+    /// `dotnet build` clones package files into bin: only what nothing else holds is promised.
+    @Test func nugetEstimateExcludesSharedData() throws {
+        let f = try Fixture()
+        let (c, packages, _) = try nugetHome(f)
+        let node = c.tree.node(try #require(c.tree.find(packages)))
+        node.pointee.t_shared = 50_000_000
+        node.pointee.t_alloc -= 50_000_000
+        let items = try #require(DevCacheRecognizer.nuget(c, installed: false, running: { [] })).items
+        #expect(items.map(\.bytes) == [60_000_000, 60_000_000])
+        #expect(items.map(\.estimate) == [10_000_000, 60_000_000])
+        #expect(items.map(\.estimateIsLowerBound) == [true, false])
+    }
+
+    /// The executor asks dotnet again right before it runs, for that cache, and runs nothing
+    /// when the answer or the folder is no longer what the list showed.
+    @Test func executorChecksWhereNugetClears() throws {
+        let f = try Fixture()
+        let (c, packages, http) = try nugetHome(f)
+        let items = try #require(DevCacheRecognizer.nuget(c, installed: true, cacheDir: { $0 == "http-cache" ? http : packages },
+                                                          running: { [] })).items
+        let tool = FakeTool()
+        for answer in [f.path("moved"), nil] {
+            tool.target = answer
+            #expect(nugetExecutor(tool).run(items).map(\.status) == [.skipped, .skipped])
+        }
+        #expect(tool.calls.isEmpty)
+
+        tool.target = packages
+        let out = nugetExecutor(tool).run(items)
+        #expect(out.map(\.status) == [.done, .skipped])   // the answer is the packages folder, not the download cache
+        #expect(tool.calls == [["dotnet", "nuget", "locals", "global-packages", "--clear"]])
+
+        // Another folder put at the same path.
+        try FileManager.default.moveItem(atPath: packages, toPath: packages + "-old")
+        try f.file("home/.nuget/packages/mine.txt", text: "not in the preview")
+        #expect(nugetExecutor(tool).run([items[0]])[0].status == .skipped)
+        #expect(tool.calls.count == 1)
+    }
+
+    /// Without dotnet the folder is deleted, unless it was replaced or dotnet turned up since.
+    @Test func nugetFoldersAreDeletedOnlyWithoutDotnet() throws {
+        let f = try Fixture()
+        let (c, packages, http) = try nugetHome(f)
+        let items = try #require(DevCacheRecognizer.nuget(c, installed: false, running: { [] })).items
+        #expect(items.map(\.action) == [.delete(path: packages), .delete(path: http)])
+        #expect(items.map(\.preselected) == [false, true])
+        #expect(nugetExecutor(FakeTool()).run(items).map(\.status) == [.skipped, .skipped])
+        #expect(FileManager.default.fileExists(atPath: packages))
+        #expect(nugetExecutor(FakeTool(), installed: false).run([items[1]])[0].status == .done)
+        #expect(!FileManager.default.fileExists(atPath: http))
+        #expect(FileManager.default.fileExists(atPath: packages))
+        try FileManager.default.moveItem(atPath: packages, toPath: packages + "-old")
+        try f.file("home/.nuget/packages/mine.txt", text: "not in the preview")
+        #expect(nugetExecutor(FakeTool(), installed: false).run([items[0]])[0].status == .skipped)
+        #expect(FileManager.default.fileExists(atPath: packages + "/mine.txt"))
+    }
+
+    @Test func nugetAnswersAreParsed() {
+        let home = "/Users/me/.nuget/packages"
+        #expect(DevCacheRecognizer.nugetDir("global-packages", in: "global-packages: \(home)/\n") == home)
+        #expect(DevCacheRecognizer.nugetDir("global-packages", in: "info : global-packages: \(home)/\n") == home)
+        #expect(DevCacheRecognizer.nugetDir("global-packages", in: "Welcome to .NET 10.0!\n---\nglobal-packages: \(home)/\n") == home)
+        #expect(DevCacheRecognizer.nugetDir("global-packages", in: "http-cache: /tmp/http\n") == nil)
+        #expect(DevCacheRecognizer.nugetDir("global-packages", in: "") == nil)
+    }
+
+    /// The real dotnet with a fixture home: it names the listed folder, and clears that one only.
+    @Test(.enabled(if: Shell.which("dotnet") != nil, "dotnet is not installed"))
+    func dotnetClearsOnlyTheListedFolder() throws {
+        let f = try Fixture()
+        let (c, packages, http) = try nugetHome(f)
+        let env = ["HOME": f.path("home")]
+        // Guides (and stops here) unless dotnet names exactly the fixture's folders.
+        let items = try #require(DevCacheRecognizer.nuget(c, installed: true, cacheDir: { DevCacheRecognizer.nugetDir($0, env: env) },
+                                                          running: { [] })).items
+        try #require(items.map(\.tier) == [.regenerable, .regenerable])
+        let out = Executor(store: nil, log: { _ in }, commandEnv: env).run([items[1]])
+        #expect(out[0].status == .done, "\(out[0].message)")
+        #expect(!FileManager.default.fileExists(atPath: http))
+        #expect(FileManager.default.fileExists(atPath: packages + "/serilog/4.0.0/serilog.nuspec"))
     }
 
     @Test func frameSequenceVersusCameraBurst() throws {

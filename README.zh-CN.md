@@ -53,9 +53,9 @@ SuckMyDisk 告诉你那*是什么*、能不能重新生成、删了实际能腾�
 
 | 分类 | 例子 | 清理时会怎样 |
 | --- | --- | --- |
-| 项目 | `node_modules`、`.venv`、`target`、`.build`、`.next`，以及被 git 忽略的 `dist` | 直接删除，源码和 git 不动。恢复命令（`pnpm install`、`uv sync`、`cargo build`…）会记下来。 |
+| 项目 | `node_modules`、`.venv`、`target`、`.build`、`.next`，以及被 git 忽略的 `dist`、.NET 的 `bin` / `obj` | 直接删除，源码和 git 不动。恢复命令（`pnpm install`、`uv sync`、`cargo build`…）会记下来。 |
 | 作品 | 渲染出来的帧文件夹（`00001.png`…） | 找到对应的成片才直接删除；找不到就移到废纸篓。 |
-| 开发缓存 | uv、npm、pnpm、bun、Yarn、pip、Homebrew、Cargo、Xcode DerivedData、iOS 模拟器、Docker 构建缓存 | 工具有自带的清理命令就用它（`uv cache prune`、`brew cleanup`…），没有才直接删。 |
+| 开发缓存 | uv、npm、pnpm、bun、Yarn、pip、Homebrew、Cargo、NuGet、Xcode DerivedData、iOS 模拟器、Docker 构建缓存 | 工具有自带的清理命令就用它（`uv cache prune`、`brew cleanup`…），没有才直接删。 |
 | 模型 | Ollama、Hugging Face、ModelScope、LM Studio | `ollama rm`、`hf cache rm` 或移到废纸篓。默认一个都不勾。 |
 | 大文件 | 别的分类都没列出的安装包、磁盘映像和虚拟机、视频、压缩包、模型权重、「应用程序」以外的应用 | 移到废纸篓。默认不勾；git 跟踪的文件不列出。 |
 | 应用 | 「应用程序」里的每个应用，连同它在 `~/Library` 里的文件夹（Application Support、Caches、Containers、Preferences…） | **卸载**：应用和数据一起移到废纸篓。**缓存**：删掉缓存、日志和窗口状态，应用和你的数据都留着。默认不勾；应用在运行时跳过。 |
@@ -139,7 +139,7 @@ smd uninstall Zoom    # 预演；--keep-app 只清缓存，加 --yes 真正执�
 - 最近 7 天还在改的项目产物和渲染帧默认不勾，你的文件会带一条提醒。勾上的就会清：列表里不会出现勾了却不让清的东西。
 - 应用打开着的时候，它的条目都会跳过。卸载会先停掉应用留在后台运行的程序（以 root 运行的服务要靠卸载助手来停），
   再把东西移到废纸篓，可以放回；应用给所有用户装的其他组件（`/Library` 里的、特权辅助程序）不碰。
-- 有自带清理命令的工具（uv、npm、pnpm、bun、Yarn、Homebrew、`simctl`、Docker），
+- 有自带清理命令的工具（uv、npm、pnpm、bun、Yarn、Homebrew、NuGet、`simctl`、Docker），
   就运行它的命令，而不是删它的文件夹，因为工具自己知道哪些还在用。
   从不运行 `docker system prune`。
 - 浏览记录和 Cookie 只在你亲手勾上、浏览器关着时才清，每个数据库在一个事务里完成。
