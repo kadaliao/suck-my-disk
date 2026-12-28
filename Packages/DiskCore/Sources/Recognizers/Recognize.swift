@@ -144,4 +144,21 @@ public enum Planner {
         chosen.removeAll { covered.contains($0.id) }
         return Plan(items: chosen, freed: chosen.reduce(0) { $0 + $1.estimate })
     }
+
+    /// What Select All ticks in a list. Records are never erased wholesale, and of apps and
+    /// browsers only the caches count: one click must not mean uninstalling every app.
+    public static func bulkItems(_ things: [Thing]) -> [ReclaimItem] {
+        things.flatMap { t in
+            let most: Tier = t.kind == .app || t.kind == .browser ? .regenerable : .yours
+            return t.items.filter { $0.tier <= most }
+        }
+    }
+
+    /// What is ticked in a list after Invert: the `bulkItems` that weren't. An item that includes
+    /// others is left to the person, or unticking `uv cache prune` this way would tick clearing
+    /// the whole cache. So is one that something ticked, in any list (`all`), already includes.
+    public static func inverted(_ things: [Thing], selected: Set<String>, all: [Thing]) -> Set<String> {
+        let included = Set(all.flatMap(\.items).filter { selected.contains($0.id) }.flatMap(\.covers))
+        return Set(bulkItems(things).filter { $0.covers.isEmpty }.map(\.id)).subtracting(selected).subtracting(included)
+    }
 }

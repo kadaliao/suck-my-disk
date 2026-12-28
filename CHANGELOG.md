@@ -8,6 +8,10 @@ All notable changes to SuckMyDisk. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Select All, Deselect All and Invert Selection** at the top of every reclaim list and of an external disk's list ([#18](https://github.com/kadaliao/suck-my-disk/issues/18)). They cover groups that aren't open, and during a search only what it shows. In Apps and Browsers, Select All ticks only the caches, never uninstalling or browser records, and there is no Invert Selection. Invert Selection never ticks an item that includes others, such as clearing the whole uv cache. What is ticked by default hasn't changed, and Clean Up still asks first.
+
 ## [0.13.0] - 2026-12-26
 
 Requires macOS 15 or later on Apple silicon or Intel. Signed with Developer ID and notarized by Apple. The index format changed, so the first launch after upgrading does one full scan.

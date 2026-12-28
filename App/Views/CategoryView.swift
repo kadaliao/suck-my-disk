@@ -43,6 +43,9 @@ struct CategoryView: View {
     @ViewBuilder
     private func rows(_ things: [Thing]) -> some View {
         header.padding(.bottom, 8)
+        if kind != .appData {
+            BulkSelect(things: things, cachesOnly: kind == .app || kind == .browser).padding(.bottom, 8)
+        }
         ForEach(things) { t in
             ThingRow(thing: t, expanded: expanded.contains(t.id)) {
                 withAnimation(.snappy) {

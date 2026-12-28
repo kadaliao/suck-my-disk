@@ -272,6 +272,9 @@ The model, in `Thing.swift`:
 
 `Planner.plan` turns a selection (or the preselection) into the list of items
 to run, dropping covered ones. The preselection never includes `erase` items.
+`Planner.bulkItems` and `Planner.inverted` decide what the lists' Select All
+and Invert Selection tick: never `erase` items, only `regenerable` ones for
+apps and browsers, and for Invert never an item that has `covers`.
 
 Every recognizer must follow the rules in
 [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules-for-code-that-deletes).

@@ -80,6 +80,7 @@ struct ExternalDiskView: View {
             // with such a row could keep re-laying itself out forever (macOS 26), freezing
             // the window. A disk has tens of these rows, so laying them all out is cheap.
             VStack(alignment: .leading, spacing: 0) {
+                if !disk.things.isEmpty { BulkSelect(things: disk.things).padding(.top, 4) }
                 ForEach([ThingKind.project, .media], id: \.self) { kind in
                     let things = disk.things.filter { $0.kind == kind }.sorted { $0.reclaimable > $1.reclaimable }
                     if !things.isEmpty {
