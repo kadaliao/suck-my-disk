@@ -126,7 +126,7 @@ enum Snapshotter {
             return
         }
         // The window's screen region when screen recording is allowed: Liquid Glass needs what is
-        // behind the window, which a single-window capture leaves white. Otherwise a plain redraw.
+        // behind the window, which a single-window capture leaves white.
         if CGPreflightScreenCaptureAccess(), let screen = window.screen ?? NSScreen.main {
             let f = window.frame
             let top = (NSScreen.screens.first ?? screen).frame.maxY - f.maxY
@@ -137,10 +137,26 @@ enum Snapshotter {
             p.waitUntilExit()
             if p.terminationStatus == 0 { return }
         }
+        // Without the permission: an app may always capture its own windows.
+        if let image = ownWindow(target) {
+            try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
+            return
+        }
+        // Last resort, a redraw: lists under a Liquid Glass bar come out blank.
         guard let view = target.contentView?.superview ?? target.contentView else { return }
         let bounds = view.bounds
         guard let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
         view.cacheDisplay(in: bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    /// Looked up at run time: the SDK marks `CGWindowListCreateImage` unavailable, and its
+    /// replacement, ScreenCaptureKit, needs the permission even for the app's own windows.
+    private static func ownWindow(_ window: NSWindow) -> CGImage? {
+        typealias Create = @convention(c) (CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption) -> Unmanaged<CGImage>?
+        let anyImage = UnsafeMutableRawPointer(bitPattern: -2) // RTLD_DEFAULT
+        guard let f = dlsym(anyImage, "CGWindowListCreateImage") else { return nil }
+        let create = unsafeBitCast(f, to: Create.self)
+        return create(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), .boundsIgnoreFraming)?.takeRetainedValue()
     }
 }
