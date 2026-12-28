@@ -6,6 +6,10 @@ SuckMyDisk 的所有重要变化都记在这里。格式参照 [Keep a Changelog
 
 ## [未发布]
 
+## [0.14.0] - 2026-12-28
+
+需要 macOS 15 或更高版本，支持 Apple 芯片和 Intel。已用 Developer ID 签名并通过 Apple 公证。从 0.13.0 升级会沿用现有索引，无需全盘重扫。
+
 ### 新增
 
 - **清理列表可以全选、全不选、反选**（[#18](https://github.com/kadaliao/suck-my-disk/issues/18)）。按钮在每个清理列表和外接磁盘列表的顶部，没展开的分组也算，搜索时只管搜出来的那些。「应用」和「浏览器」里的全选只勾缓存，不会勾上卸载和浏览器记录，也没有反选。反选不会勾上包含其他条目的大项，比如清空整个 uv 缓存。默认勾选哪些没有变，清理前照样要确认。
@@ -309,7 +313,8 @@ SuckMyDisk 的所有重要变化都记在这里。格式参照 [Keep a Changelog
 - 中文和英文，跟随系统语言。
 - **`smd` 命令行**，和 App 用同一个引擎、同一份索引：`smd things`、`smd reclaim`（默认只预演）、`smd hibernate`、`smd wake`、`smd journal`。
 
-[未发布]: https://github.com/kadaliao/suck-my-disk/compare/v0.13.0...HEAD
+[未发布]: https://github.com/kadaliao/suck-my-disk/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/kadaliao/suck-my-disk/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/kadaliao/suck-my-disk/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/kadaliao/suck-my-disk/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/kadaliao/suck-my-disk/compare/v0.11.0...v0.11.1

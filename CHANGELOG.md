@@ -8,6 +8,10 @@ All notable changes to SuckMyDisk. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-28
+
+Requires macOS 15 or later on Apple silicon or Intel. Signed with Developer ID and notarized by Apple. Upgrading from 0.13.0 keeps your existing index and needs no full scan.
+
 ### Added
 
 - **Select All, Deselect All and Invert Selection** at the top of every reclaim list and of an external disk's list ([#18](https://github.com/kadaliao/suck-my-disk/issues/18)). They cover groups that aren't open, and during a search only what it shows. In Apps and Browsers, Select All ticks only the caches, never uninstalling or browser records, and there is no Invert Selection. Invert Selection never ticks an item that includes others, such as clearing the whole uv cache. What is ticked by default hasn't changed, and Clean Up still asks first.
@@ -506,7 +510,8 @@ Developer ID and notarized.
   `smd reclaim` (dry run by default), `smd hibernate`, `smd wake`,
   `smd journal`.
 
-[Unreleased]: https://github.com/kadaliao/suck-my-disk/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/kadaliao/suck-my-disk/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/kadaliao/suck-my-disk/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/kadaliao/suck-my-disk/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/kadaliao/suck-my-disk/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/kadaliao/suck-my-disk/compare/v0.11.0...v0.11.1
