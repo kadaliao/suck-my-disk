@@ -641,18 +641,34 @@ final class AppModel {
         setSelected([item.id], !selection.contains(item.id))
     }
 
+    /// Changes `selection` once however many ids there are: every change redraws what shows it.
     func setSelected(_ ids: [String], _ on: Bool) {
-        for id in ids {
-            if on {
-                selection.insert(id)
-                userOn.insert(id)
-                userOff.remove(id)
-            } else {
-                selection.remove(id)
-                userOff.insert(id)
-                userOn.remove(id)
-            }
+        if on {
+            selection.formUnion(ids)
+            userOn.formUnion(ids)
+            userOff.subtract(ids)
+        } else {
+            selection.subtract(ids)
+            userOff.formUnion(ids)
+            userOn.subtract(ids)
         }
+    }
+
+    // Whole lists: `list` is what is on screen, so a search narrows it.
+
+    func selectAll(_ list: [Thing]) {
+        setSelected(Planner.bulkItems(list).map(\.id), true)
+    }
+
+    /// Everything in the list, also what Select All leaves alone.
+    func deselectAll(_ list: [Thing]) {
+        setSelected(list.flatMap(\.items).map(\.id), false)
+    }
+
+    func invertSelection(_ list: [Thing]) {
+        let on = Planner.inverted(list, selected: selection, all: things + externals.flatMap(\.things))
+        deselectAll(list)
+        setSelected(Array(on), true)
     }
 
     func clean() async {

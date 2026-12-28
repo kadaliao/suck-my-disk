@@ -1332,6 +1332,58 @@ final class Flag: @unchecked Sendable {
         #expect(Planner.plan(things: [t], selected: nil).freed == 10)
     }
 
+    func item(_ id: String, _ tier: Tier, covers: [String] = []) -> ReclaimItem {
+        var i = ReclaimItem(id: id, label: id, path: nil, bytes: 1, tier: tier, action: .none, reason: "", preselected: false)
+        i.covers = covers
+        return i
+    }
+
+    func thing(_ kind: ThingKind, _ items: ReclaimItem...) -> Thing {
+        Thing(id: "thing:" + items[0].id, kind: kind, title: items[0].id, path: nil, bytes: 1, items: items)
+    }
+
+    /// Select All never ticks a guide, uninstalls an app or erases a browser's records.
+    @Test func selectAllLeavesAppsAndRecordsAlone() {
+        func ids(_ things: Thing...) -> [String] { Planner.bulkItems(things).map(\.id) }
+        #expect(ids(thing(.devCache, item("npm", .regenerable), item("jdk", .guide))) == ["npm"])
+        #expect(ids(thing(.largeFile, item("movie", .yours)), thing(.media, item("frames", .regenerable))) == ["movie", "frames"])
+        #expect(ids(thing(.app, item("uninstall", .yours, covers: ["caches"]), item("caches", .regenerable))) == ["caches"])
+        #expect(ids(thing(.browser, item("history", .erase), item("cookies", .erase), item("cache", .regenerable),
+                          item("safari", .guide))) == ["cache"])
+        #expect(ids(thing(.appData, item("figma", .guide))).isEmpty)
+    }
+
+    @Test func invertTurnsTicksAround() {
+        let a = thing(.project, item("a1", .regenerable), item("a2", .regenerable)), b = thing(.project, item("b", .regenerable))
+        let files = thing(.largeFile, item("f1", .yours), item("f2", .yours), item("g", .guide))
+        let all = [a, b, files]
+        #expect(Planner.inverted(all, selected: ["a1", "f2"], all: all) == ["a2", "b", "f1"])
+        #expect(Planner.inverted(all, selected: ["a2", "b", "f1"], all: all) == ["a1", "f2"])
+        // Only what is passed in, which is what a search shows.
+        #expect(Planner.inverted([a], selected: ["a1", "f2"], all: all) == ["a2"])
+        #expect(Planner.bulkItems([b]).map(\.id) == ["b"])
+        // Records and uninstalling stay out here too.
+        let app = thing(.app, item("uninstall", .yours, covers: ["caches"]), item("caches", .regenerable))
+        let browser = thing(.browser, item("history", .erase), item("cache", .regenerable))
+        #expect(Planner.inverted([app, browser], selected: [], all: [app, browser]) == ["caches", "cache"])
+        #expect(Planner.inverted([app, browser], selected: ["uninstall"], all: [app, browser]) == ["cache"])
+    }
+
+    /// uv's three choices include each other: inverting the mild one must not clear the whole cache
+    /// and sleeping projects' venvs, not even when inverted twice.
+    @Test func invertNeverTicksWhatIncludesMore() {
+        let uv = thing(.devCache, item("uv:prune", .regenerable), item("uv:clean", .regenerable, covers: ["uv:prune"]),
+                       item("uv:combo", .regenerable, covers: ["uv:prune", "uv:clean", "art:venv"]))
+        let npm = thing(.devCache, item("npm", .regenerable))
+        let project = thing(.project, item("art:venv", .regenerable), item("art:modules", .regenerable))
+        let all = [uv, npm, project]
+        #expect(Planner.inverted([uv, npm], selected: ["uv:prune"], all: all) == ["npm"])
+        #expect(Planner.inverted([uv, npm], selected: ["npm"], all: all) == ["uv:prune"])
+        #expect(Planner.inverted([uv, npm], selected: ["uv:combo"], all: all) == ["npm"])
+        // Ticked in Dev caches, the combination already includes the venv in Projects.
+        #expect(Planner.inverted([project], selected: ["uv:combo"], all: all) == ["art:modules"])
+    }
+
     @Test func executorRefusesProtectedAndTrackedPaths() throws {
         let f = try Fixture()
         try FileManager.default.createDirectory(atPath: f.path("repo"), withIntermediateDirectories: true)

@@ -124,6 +124,14 @@ Projects, Media, Dev caches, Models, Apps and App data share one layout:
 
 - At the top: the total that can be freed, and a sentence on what this list
   is about. The search field in the toolbar filters the list.
+- **Select All**, **Deselect All** and **Invert Selection** tick the whole list
+  at once, closed groups included. During a search they act only on what it
+  shows. Select All also ticks items that weren't preselected, so look at the
+  ⚠ warnings before cleaning; guidance can't be ticked. Invert Selection never
+  ticks an item that includes others (clearing the whole uv cache, for
+  example): tick those yourself. In Apps and Browsers there is **Select All
+  Caches** instead, which leaves uninstalling and browser records alone, and
+  no Invert Selection. App data has nothing to tick.
 - **Groups** (a project, a cache, a model store). Click a row to expand it.
   The circle selects or clears every item in the group (a dash means some are
   selected). Under the title: when it was last active and according to what
@@ -563,7 +571,8 @@ be freed on it, a capacity bar, and two views:
   way as on the startup disk. Dev caches, models and app data live in your
   home folder, so they stay in their own sections. The disk's top-level hidden
   folders (`.Trashes`, `.Spotlight-V100`, and dot folders moved off the home
-  folder, such as `.vscode-server`) are left out.
+  folder, such as `.vscode-server`) are left out. **Select All**, **Deselect
+  All** and **Invert Selection** at the top tick items on this disk only.
 - **Map**: a treemap of the whole disk, like [Whole Disk](#whole-disk).
 
 **Clean Up…** at the bottom works on that disk only, with the same

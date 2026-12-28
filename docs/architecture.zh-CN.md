@@ -134,7 +134,7 @@ App 关了一段时间再打开，追上改动大约要 0.3–1 秒；持续跟�
 - **`Tier`**：`lossless`（什么都不丢，留给克隆合并用）、`regenerable`（直接删，可以重建）、`yours`（进废纸篓）、`erase`（永久清除的记录：浏览记录、Cookie）、`guide`（只给指引）。报告里按原始值存；`erase`（4）排在 `yours` 和 `guide` 之间。
 - **`ReclaimAction`**：`delete`、`deleteAll`、`trash`、`command`（工具自带的清理命令）、`erase`（在别的程序的 SQLite 数据库上执行语句）、`compound`、`none`。条目上的 `records` 表示要清除多少条记录，App 显示它而不是大小。
 
-`Planner.plan` 把用户的勾选（或预选）变成要执行的清单，并去掉已被别的项包含的项。预选永远不包括 `erase` 条目。
+`Planner.plan` 把用户的勾选（或预选）变成要执行的清单，并去掉已被别的项包含的项。预选永远不包括 `erase` 条目。列表里的「全选」和「反选」勾哪些由 `Planner.bulkItems` 和 `Planner.inverted` 决定：绝不勾 `erase` 条目，应用和浏览器只勾 `regenerable` 的，反选也不勾带 `covers` 的条目。
 
 每个识别器都必须遵守 [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md#删除相关代码的安全规则) 里的规则。
 

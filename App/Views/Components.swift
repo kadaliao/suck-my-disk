@@ -208,6 +208,32 @@ extension View {
     }
 }
 
+/// Ticks a whole list at once: what the search shows, in open groups or not.
+struct BulkSelect: View {
+    @Environment(AppModel.self) private var model
+    var things: [Thing]
+    /// Apps and browsers: Select All ticks only caches (see `Planner.bulkItems`), and there is
+    /// no Invert, which would leave out most of the list.
+    var cachesOnly = false
+
+    var body: some View {
+        let bulk = Planner.bulkItems(things)
+        HStack(spacing: 8) {
+            Button(cachesOnly ? L("全选缓存", "Select All Caches") : L("全选", "Select All")) { model.selectAll(things) }
+                .disabled(bulk.allSatisfy { model.selection.contains($0.id) })
+            Button(L("全不选", "Deselect All")) { model.deselectAll(things) }
+                .disabled(!things.contains { $0.items.contains { model.selection.contains($0.id) } })
+            if !cachesOnly {
+                Button(L("反选", "Invert Selection")) { model.invertSelection(things) }
+                    .disabled(bulk.isEmpty)
+                    .help(L("包含其他条目的大项（比如清空整个 uv 缓存）不会被反选勾上，要清请自己勾",
+                            "Items that include others, such as clearing the whole uv cache, are never ticked this way; tick them yourself"))
+            }
+        }
+        .controlSize(.small)
+    }
+}
+
 /// Bottom bar shown in reclaim lists.
 struct SelectionBar: View {
     @Environment(AppModel.self) private var model
